@@ -26,18 +26,6 @@ def _display_can_prompt(display) -> bool:
     return True
 
 
-def _subsample_draw_indices(rng_key, total: int, num_samples: int | None):
-    """Indices of a random subset of `num_samples` out of `total` flattened draws.
-
-    Returns None when every draw should be used. Indices are unique and sorted,
-    so the same joint draws can be taken from every parameter.
-    """
-    if num_samples is None or num_samples >= total:
-        return None
-    idx = jax.random.choice(rng_key, total, (num_samples,), replace=False)
-    return np.sort(np.asarray(idx))
-
-
 @checker(when="before")
 def prior_predictive_check(
     num_samples: int = 1000,
@@ -536,10 +524,7 @@ def posterior_predictive_plot(
     Posterior-predictive check.
 
     Args:
-        num_samples: Number of posterior draws to generate predictions from. A
-            random subset of the draws from all chains is used, reproducible
-            from the fit seed. If None, or at least the number of draws
-            available, every draw is used.
+        num_samples: Number of posterior predictive samples to generate
         kind: Type of plot ('kde', 'hist')
         figsize: Figure size
         plot_proportion: If True, plot proportion of successes not counts
@@ -553,24 +538,12 @@ def posterior_predictive_plot(
     if predictive_kwargs is None:
         predictive_kwargs = {}
 
-    if num_samples is not None and num_samples < 1:
-        raise ValueError(f"num_samples must be at least 1, got {num_samples}.")
-
-    def _posterior_samples_as_dict(idata: az.InferenceData, rng_key):
-        """Convert `idata.posterior` into the dict format numpyro Predictive expects.
-
-        Predictive draws once per posterior sample it is given and ignores its
-        own `num_samples`, so the subset of draws is selected here.
-        """
-        sizes = idata.posterior.sizes
-        idx = _subsample_draw_indices(
-            rng_key, sizes["chain"] * sizes["draw"], num_samples
-        )
+    def _posterior_samples_as_dict(idata: az.InferenceData):
+        """Convert `idata.posterior` into the dict format numpyro Predictive expects."""
         dct = {}
         for v in idata.posterior.data_vars:
             arr = idata.posterior[v].values  # (chain, draw, ...)
-            arr = arr.reshape(-1, *arr.shape[2:])
-            dct[v] = arr if idx is None else arr[idx]
+            dct[v] = arr.reshape(-1, *arr.shape[2:])
         return dct
 
     def check(
@@ -578,17 +551,15 @@ def posterior_predictive_plot(
     ) -> Tuple[ModelAnalysisState, CheckerResult]:
         if not state.inference_data.get("posterior_predictive"):
             rng_key = jax.random.PRNGKey(state.model_config.fit.seed + 1)
-            select_key, predict_key = jax.random.split(rng_key)
             predictive = Predictive(
                 state.model,
-                posterior_samples=_posterior_samples_as_dict(
-                    state.inference_data, select_key
-                ),
+                posterior_samples=_posterior_samples_as_dict(state.inference_data),
+                num_samples=num_samples,
                 parallel=False,  # vectorised in mcmc actually samples sequentially as each sample is dependent on the previous one. In Predictive, this is not the case. This can introduce significnat memory requirements. Disabling now to avoid OOM errors.
                 **predictive_kwargs,
             )
             pp_samples = predictive(
-                predict_key, state.prior_features
+                rng_key, state.prior_features
             )  # all features but none of the observables!
 
             # Store as a proper InferenceData group
