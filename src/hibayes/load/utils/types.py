@@ -16,6 +16,9 @@ def check_mixed_types(df: pd.DataFrame) -> None:
     if mixed:
         raise TypeError(
             "Mixed Python types detected in the following cols — fix them before writing Parquet:\n"
-            + "\n".join(f"- {c}: {sorted(v)}" for c, v in mixed.items())
-            + "If you have added custom extractors, please check that they types are consistent.\n"
+            + "\n".join(
+                f"- {c}: [{', '.join(sorted(t.__name__ for t in v))}]"
+                for c, v in mixed.items()
+            )
+            + "\nIf you have added custom extractors, please check that the types are consistent.\n"
         )

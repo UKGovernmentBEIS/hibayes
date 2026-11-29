@@ -114,6 +114,8 @@ When frequent saves are enabled, hibayes uses **incremental saving** to avoid re
 - `model.pkl` for each model (model function doesn't change)
 - `inference_data.nc` if the posterior samples haven't changed
 
+A file is only skipped when the same state object already wrote it to that directory, or was loaded from it (as in `hibayes-comm --analysis-state X --out X`). Files left in `--out` by an earlier run are always overwritten on the first save, so re-running into an existing output directory never mixes one run's posterior with another run's features or data.
+
 Files that may change are always saved:
 
 - `diagnostics.json` (checkers add new diagnostics)
