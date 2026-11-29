@@ -97,6 +97,7 @@ class TextualDisplay:
         # Inline prompt on ALL PlotPanels (one per model section)
         try:
             from .widgets.plot_panel import PlotPanel
+
             for panel in self._app.query(PlotPanel):
                 if panel._event is not None:
                     panel._event.set()
@@ -105,6 +106,7 @@ class TextualDisplay:
         # Modal prompt
         try:
             from .widgets.prompt_modal import PromptModal
+
             screen = self._app.screen
             if isinstance(screen, PromptModal):
                 screen._event.set()
@@ -159,6 +161,7 @@ class TextualDisplay:
 
     def _set_header(self, title: str) -> None:
         from .widgets.header import AppHeader
+
         header = self._app.query_one(AppHeader)
         header.title = title
 
@@ -167,7 +170,7 @@ class TextualDisplay:
         entry = f"[{ts}] {log_entry}"
         self.logs.append(entry)
         self.all_logs.append(entry)
-        self.logs = self.logs[-self._max_logs:]
+        self.logs = self.logs[-self._max_logs :]
         try:
             self._app.call_from_thread(self._append_log, entry)
         except Exception:
@@ -175,6 +178,7 @@ class TextualDisplay:
 
     def _append_log(self, entry: str) -> None:
         from .widgets.logs_panel import LogsPanel
+
         panel = self._app.query_one(LogsPanel)
         panel.append_log(entry)
 
@@ -234,9 +238,9 @@ class TextualDisplay:
                         )
                     self._last_speed_time = now
                     self._last_speed_samples = self.stats["Samples processed"]
-                    self.stats["Processing speed"] = (
-                        f"{self._ema_speed:.1f} samples/sec"
-                    )
+                    self.stats[
+                        "Processing speed"
+                    ] = f"{self._ema_speed:.1f} samples/sec"
         try:
             self._app.call_from_thread(self._set_stats, dict(self.stats))
         except Exception:
@@ -244,6 +248,7 @@ class TextualDisplay:
 
     def _set_stats(self, stats: dict) -> None:
         from .widgets.stats_panel import StatsPanel
+
         panel = self._app.query_one(StatsPanel)
         panel.update_stats(stats)
 
@@ -276,6 +281,7 @@ class TextualDisplay:
     def _get_global_progress_panel(self):
         """Return the global ProgressPanel (used during loading, before models exist)."""
         from .widgets.progress_panel import ProgressPanel
+
         try:
             return self._app.query_one("#global-progress-panel", ProgressPanel)
         except Exception:
@@ -300,7 +306,9 @@ class TextualDisplay:
         # For __results__ section (CommsDetailView), no progress panel
         if not hasattr(section, "progress_panel"):
             return
-        section.progress_panel.add_task(key, description, chain=chain, worker=worker, total=total)
+        section.progress_panel.add_task(
+            key, description, chain=chain, worker=worker, total=total
+        )
 
     def update_task(self, description: str, advance: int = 1, **kwargs: Any) -> None:
         tid = self._task_ids.get(description)
@@ -319,12 +327,22 @@ class TextualDisplay:
             pass
 
     def _update_task_widget(
-        self, key: str, advance: int, kwargs: dict, new_desc: str | None = None,
+        self,
+        key: str,
+        advance: int,
+        kwargs: dict,
+        new_desc: str | None = None,
         model_name: str | None = None,
     ) -> None:
-        section = self._get_section_for_model(model_name) if model_name else self._get_current_section()
+        section = (
+            self._get_section_for_model(model_name)
+            if model_name
+            else self._get_current_section()
+        )
         if section is not None and hasattr(section, "progress_panel"):
-            section.progress_panel.update_task(key, advance=advance, new_description=new_desc, **kwargs)
+            section.progress_panel.update_task(
+                key, advance=advance, new_description=new_desc, **kwargs
+            )
             return
         # Fall back to global progress panel (loading phase)
         panel = self._get_global_progress_panel()
@@ -348,8 +366,14 @@ class TextualDisplay:
         # Update internal mapping
         self._task_ids[new_description] = self._task_ids.pop(description, tid)
 
-    def _update_task_desc_widget(self, key: str, new_description: str, model_name: str | None = None) -> None:
-        section = self._get_section_for_model(model_name) if model_name else self._get_current_section()
+    def _update_task_desc_widget(
+        self, key: str, new_description: str, model_name: str | None = None
+    ) -> None:
+        section = (
+            self._get_section_for_model(model_name)
+            if model_name
+            else self._get_current_section()
+        )
         if section is None or not hasattr(section, "progress_panel"):
             return
         section.progress_panel.update_task_description(key, new_description)
@@ -372,9 +396,7 @@ class TextualDisplay:
             "ylim": ylim,
         }
         try:
-            self._app.call_from_thread(
-                self._show_plot, series, title, xlim, ylim
-            )
+            self._app.call_from_thread(self._show_plot, series, title, xlim, ylim)
         except Exception:
             pass
 
@@ -407,9 +429,7 @@ class TextualDisplay:
     ) -> bool:
         event = threading.Event()
         result_holder: list[bool] = [False]
-        self._app.call_from_thread(
-            self._show_prompt, question, event, result_holder
-        )
+        self._app.call_from_thread(self._show_prompt, question, event, result_holder)
         event.wait()
         # After the user responds, clear the plot so it doesn't linger
         try:
@@ -430,6 +450,7 @@ class TextualDisplay:
                 return
         # No plot on screen — fall back to the modal overlay
         from .widgets.prompt_modal import PromptModal
+
         self._app.push_screen(PromptModal(question, event, result_holder))
 
     def _clear_plot(self) -> None:
@@ -473,15 +494,11 @@ class TextualDisplay:
         self, name: str, result: str, details: dict | None = None
     ) -> None:
         try:
-            self._app.call_from_thread(
-                self._add_comm_widget, name, result, details
-            )
+            self._app.call_from_thread(self._add_comm_widget, name, result, details)
         except Exception:
             pass
 
-    def _add_comm_widget(
-        self, name: str, result: str, details: dict | None
-    ) -> None:
+    def _add_comm_widget(self, name: str, result: str, details: dict | None) -> None:
         section = self._get_current_section()
         if section is None or not hasattr(section, "comms_view"):
             return
@@ -513,6 +530,7 @@ class TextualDisplay:
     def setupt_for_modelling(self) -> None:
         """Patch NumPyro's fori_collect to integrate with this display."""
         from ..display import patch_fori_collect_with_rich_display
+
         self.original_fori_collect = patch_fori_collect_with_rich_display(self)
         self.modelling = True
 
@@ -561,7 +579,12 @@ class _ProgressProxy:
         new_desc = kwargs.pop("description", None)
         try:
             self._display._app.call_from_thread(
-                self._display._update_task_widget, key, advance, kwargs, new_desc, model_name
+                self._display._update_task_widget,
+                key,
+                advance,
+                kwargs,
+                new_desc,
+                model_name,
             )
         except Exception:
             pass

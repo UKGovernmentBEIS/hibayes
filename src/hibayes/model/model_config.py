@@ -63,7 +63,9 @@ class FitConfig:
     progress_bar: bool = True
     target_accept: float = 0.95
     max_tree_depth: int = 10
-    init_strategy: str = "median"  # initialization strategy for NUTS, one of: median, mean, uniform
+    init_strategy: str = (
+        "median"  # initialization strategy for NUTS, one of: median, mean, uniform
+    )
 
     def merged(self, **updates: Any) -> "FitConfig":
         """Return a *new* FitConfig with updates applied."""
@@ -74,9 +76,9 @@ class FitConfig:
 class ModelConfig:
     fit: FitConfig = field(default_factory=FitConfig)
 
-    main_effect_params: Optional[List[str]] = (
-        None  # a list of the main effect parameters in the model which you would like to plot. If None then all parameters are treated as main.
-    )
+    main_effect_params: Optional[
+        List[str]
+    ] = None  # a list of the main effect parameters in the model which you would like to plot. If None then all parameters are treated as main.
     tag: Optional[str] = None  # a tag for the model config - e.g. version 1
     link_function: Callable[[np.ndarray], np.ndarray] = field(
         default=logit_to_prob  # link function for the model

@@ -30,10 +30,7 @@ jobs:
       - name: Ruff lint
         run: uvx ruff@${RUFF_VERSION} check --output-format=github src tests
 
-      # Advisory until the existing codebase is formatted in a dedicated PR
-      # (doing it here would conflict with in-flight branches).
-      - name: Ruff format (advisory)
-        continue-on-error: true
+      - name: Ruff format
         run: uvx ruff@${RUFF_VERSION} format --check src tests
 
   test:

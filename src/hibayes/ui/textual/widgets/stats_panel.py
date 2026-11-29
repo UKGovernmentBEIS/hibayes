@@ -46,5 +46,7 @@ class StatsPanel(Static):
     def _refresh_content(self) -> None:
         lines = []
         for k, v in self._stats.items():
-            lines.append(f"[cyan]{_escape_markup(str(k))}[/]: [green]{_escape_markup(str(v))}[/]")
+            lines.append(
+                f"[cyan]{_escape_markup(str(k))}[/]: [green]{_escape_markup(str(v))}[/]"
+            )
         self.update("\n".join(lines))

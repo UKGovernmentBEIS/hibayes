@@ -44,7 +44,9 @@ class TestEvalLogLoading:
     def test_read_full_sample(self, minimal_eval_path):
         """read_eval_log_sample returns an EvalSample."""
         summaries = read_eval_log_sample_summaries(minimal_eval_path)
-        sample = read_eval_log_sample(minimal_eval_path, summaries[0].id, summaries[0].epoch)
+        sample = read_eval_log_sample(
+            minimal_eval_path, summaries[0].id, summaries[0].epoch
+        )
         assert isinstance(sample, EvalSample)
 
     def test_read_log_has_eval_metadata(self, minimal_eval_path):
