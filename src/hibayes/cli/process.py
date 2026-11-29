@@ -71,6 +71,7 @@ def main():
     setup_platform(args.config)
     if args.use_tui:
         from ..ui.textual.app import run_with_tui
+
         run_with_tui(run_process, args)
     else:
         run_process(args)

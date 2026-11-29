@@ -64,8 +64,14 @@ class PlotPanel(Vertical):
         yield Static("", classes="plot-canvas")
         with Horizontal(classes="plot-prompt-bar hidden"):
             yield Label("", classes="prompt-question")
-            yield Button("Yes", id=f"plot-yes-{self.id}" if self.id else "plot-yes", variant="success")
-            yield Button("No", id=f"plot-no-{self.id}" if self.id else "plot-no", variant="error")
+            yield Button(
+                "Yes",
+                id=f"plot-yes-{self.id}" if self.id else "plot-yes",
+                variant="success",
+            )
+            yield Button(
+                "No", id=f"plot-no-{self.id}" if self.id else "plot-no", variant="error"
+            )
 
     def on_mount(self) -> None:
         self.add_class("hidden")

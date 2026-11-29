@@ -33,6 +33,7 @@ def setup_platform(config_path=None, *, device_type=None):
         resolved_device_type = device_type
     elif config_path is not None:
         import yaml
+
         with open(config_path) as f:
             config = yaml.safe_load(f)
         if config and isinstance(config.get("platform"), dict):
@@ -47,6 +48,6 @@ def setup_platform(config_path=None, *, device_type=None):
     # Always ensure multiple CPU host devices are available (harmless for GPU).
     xla_flags = os.environ.get("XLA_FLAGS", "")
     if "--xla_force_host_platform_device_count" not in xla_flags:
-        os.environ["XLA_FLAGS"] = (
-            f"{xla_flags} --xla_force_host_platform_device_count={cpu_count}"
-        )
+        os.environ[
+            "XLA_FLAGS"
+        ] = f"{xla_flags} --xla_force_host_platform_device_count={cpu_count}"

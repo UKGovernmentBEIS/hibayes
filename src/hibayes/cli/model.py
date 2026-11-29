@@ -36,7 +36,7 @@ def run_model(args, display=None):
         platform_config=config.platform,
         display=display,
         out=out,
-        frequent_save=args.frequent_save
+        frequent_save=args.frequent_save,
     )
     # Final save - use incremental if files already exist (from frequent saves or previous run)
     incremental = (out / "data.parquet").exists()
@@ -66,7 +66,7 @@ def main():
         "--no-frequent-save",
         dest="frequent_save",
         action="store_false",
-        help="If set, disables saving after each model fit. By default, frequent saves are enabled."
+        help="If set, disables saving after each model fit. By default, frequent saves are enabled.",
     )
     parser.set_defaults(frequent_save=True)
 
@@ -82,6 +82,7 @@ def main():
     setup_platform(args.config)
     if args.use_tui:
         from ..ui.textual.app import run_with_tui
+
         run_with_tui(run_model, args)
     else:
         run_model(args)

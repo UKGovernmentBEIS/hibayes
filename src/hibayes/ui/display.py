@@ -266,9 +266,9 @@ class ModellingDisplay:
                         )
                     self._last_speed_time = now
                     self._last_speed_samples = self.stats["Samples processed"]
-                    self.stats["Processing speed"] = (
-                        f"{self._ema_speed:.1f} samples/sec"
-                    )
+                    self.stats[
+                        "Processing speed"
+                    ] = f"{self._ema_speed:.1f} samples/sec"
 
         # Rebuild the table
         self.stats_table = Table(box=box.SIMPLE)
@@ -370,7 +370,9 @@ class ModellingDisplay:
 
         return user_input
 
-    def add_check(self, check_name: str, result: str, details: dict | None = None) -> None:
+    def add_check(
+        self, check_name: str, result: str, details: dict | None = None
+    ) -> None:
         """Add a check result to the display."""
         # Update stats
         if result == "pass":

@@ -73,9 +73,9 @@ class TestLooDiagnostics:
         fitted_state.save(tmp_path)
 
         diag_dir = tmp_path / "diagnostics"
-        assert (diag_dir / "inference_data_loo.csv").exists(), (
-            "summary CSV should still be written"
-        )
+        assert (
+            diag_dir / "inference_data_loo.csv"
+        ).exists(), "summary CSV should still be written"
         assert (diag_dir / "inference_data_loo_i.csv").exists()
         assert (diag_dir / "inference_data_pareto_k.csv").exists()
 
@@ -161,11 +161,11 @@ class TestIncrementalSave:
             "inference_data_pareto_k.csv",
             "inference_data_waic_i.csv",
         ):
-            assert (diag_dir / fname).exists(), f"missing {fname} after incremental save"
+            assert (
+                diag_dir / fname
+            ).exists(), f"missing {fname} after incremental save"
 
-    def test_incremental_save_refreshes_changed_pointwise_values(
-        self, tmp_path: Path
-    ):
+    def test_incremental_save_refreshes_changed_pointwise_values(self, tmp_path: Path):
         """If diagnostics change between two incremental saves, the CSVs on
         disk must reflect the new values — not the stale ones."""
         state = ModelAnalysisState(
@@ -191,9 +191,9 @@ class TestIncrementalSave:
             tmp_path / "diagnostics" / "inference_data_loo_i.csv", index_col=0
         ).to_numpy(dtype=float)
 
-        assert not np.allclose(first, second), (
-            "incremental save did not refresh loo_i CSV"
-        )
+        assert not np.allclose(
+            first, second
+        ), "incremental save did not refresh loo_i CSV"
         np.testing.assert_allclose(
             second, state.diagnostics["loo_i"].to_dataframe().to_numpy(dtype=float)
         )
