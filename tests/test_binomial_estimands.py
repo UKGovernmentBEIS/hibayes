@@ -197,3 +197,22 @@ def test_invalid_group_weights_fail_clearly(key, value):
 def test_invalid_credible_intervals(interval):
     with pytest.raises(ValueError, match="credible_interval"):
         binomial_estimands_table(credible_interval=interval)
+
+
+def test_table_renders_to_a_live_display():
+    """Regression: with a live display, rendering raised TypeError because
+    `_df_to_rich_table` takes `round_to` as keyword-only."""
+    from unittest.mock import MagicMock
+
+    from rich.table import Table
+
+    state = AnalysisState(data=pd.DataFrame())
+    state.add_model(fitted())
+    display = MagicMock()
+    display.is_live = True
+
+    _, verdict = binomial_estimands_table()(state, display)
+
+    assert verdict == "pass"
+    display.update_body_content.assert_called_once()
+    assert isinstance(display.update_body_content.call_args[0][0], Table)
