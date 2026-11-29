@@ -52,6 +52,11 @@ docs = [
     "kaleido>=0.2.1"
 ]
 
+[tool.pytest.ini_options]
+# Import the package from this checkout's src/, even when the active venv has an
+# editable install pointing at a different checkout (e.g. a git worktree).
+pythonpath = ["src"]
+
 [project.scripts]
 hibayes-load = "hibayes.cli.load:main"
 hibayes-process = "hibayes.cli.process:main"

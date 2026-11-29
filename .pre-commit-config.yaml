@@ -18,11 +18,13 @@ repos:
     hooks:
     -   id: pytest
         name: pytest
-        entry: pytest
+        # Run through uv so the hook uses this checkout's environment rather than
+        # whatever `pytest` happens to be on PATH (unset unless a venv is active).
+        entry: uv run --extra dev pytest
         language: system
         pass_filenames: false
         always_run: true
         args: ['--cov=hibayes', '--cov-report=term']
         types: [python]
-        stages: [commit]
+        stages: [pre-commit]
         verbose: true
