@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
@@ -42,7 +42,9 @@ def mock_display():
     """Create a mock ModellingDisplay."""
     display = MagicMock()
     display.is_live = False
-    display.capture_logs = MagicMock(return_value=MagicMock(__enter__=MagicMock(), __exit__=MagicMock()))
+    display.capture_logs = MagicMock(
+        return_value=MagicMock(__enter__=MagicMock(), __exit__=MagicMock())
+    )
     display.get_all_logs = MagicMock(return_value=[])
     display.get_stats_for_persistence = MagicMock(return_value={})
     return display
@@ -86,7 +88,9 @@ class TestModelFunction:
         platform_config,
     ):
         """Test that model() raises ValueError when frequent_save=True but out=None."""
-        with pytest.raises(ValueError, match="'out' path must be provided when frequent_save=True"):
+        with pytest.raises(
+            ValueError, match="'out' path must be provided when frequent_save=True"
+        ):
             model(
                 analysis_state=analysis_state,
                 models_to_run_config=empty_models_config,
@@ -171,7 +175,9 @@ class TestCommunicateFunction:
         empty_communicate_config,
     ):
         """Test that communicate() raises ValueError when frequent_save=True but out=None."""
-        with pytest.raises(ValueError, match="'out' path must be provided when frequent_save=True"):
+        with pytest.raises(
+            ValueError, match="'out' path must be provided when frequent_save=True"
+        ):
             communicate(
                 analysis_state=analysis_state,
                 communicate_config=empty_communicate_config,
@@ -289,15 +295,17 @@ class TestLoadDataFunction:
         """Test that load_data() can load pre-extracted CSV data."""
         # Create a sample CSV file
         csv_path = tmp_path / "test_data.csv"
-        sample_df = pd.DataFrame({
-            "model": ["gpt-4", "claude"],
-            "score": [0.8, 0.9],
-        })
+        sample_df = pd.DataFrame(
+            {
+                "model": ["gpt-4", "claude"],
+                "score": [0.8, 0.9],
+            }
+        )
         sample_df.to_csv(csv_path, index=False)
 
-        config = DataLoaderConfig.from_dict({
-            "paths": {"extracted_data": [str(csv_path)]}
-        })
+        config = DataLoaderConfig.from_dict(
+            {"paths": {"extracted_data": [str(csv_path)]}}
+        )
 
         result = load_data(config=config, display=mock_display)
 
@@ -310,15 +318,17 @@ class TestLoadDataFunction:
         """Test that load_data() can load pre-extracted parquet data."""
         # Create a sample parquet file
         parquet_path = tmp_path / "test_data.parquet"
-        sample_df = pd.DataFrame({
-            "model": ["gpt-4", "claude"],
-            "score": [0.8, 0.9],
-        })
+        sample_df = pd.DataFrame(
+            {
+                "model": ["gpt-4", "claude"],
+                "score": [0.8, 0.9],
+            }
+        )
         sample_df.to_parquet(parquet_path, index=False)
 
-        config = DataLoaderConfig.from_dict({
-            "paths": {"extracted_data": [str(parquet_path)]}
-        })
+        config = DataLoaderConfig.from_dict(
+            {"paths": {"extracted_data": [str(parquet_path)]}}
+        )
 
         result = load_data(config=config, display=mock_display)
 
@@ -334,9 +344,9 @@ class TestLoadDataFunction:
         pd.DataFrame({"model": ["gpt-4"], "score": [0.8]}).to_csv(csv1, index=False)
         pd.DataFrame({"model": ["claude"], "score": [0.9]}).to_csv(csv2, index=False)
 
-        config = DataLoaderConfig.from_dict({
-            "paths": {"extracted_data": [str(csv1), str(csv2)]}
-        })
+        config = DataLoaderConfig.from_dict(
+            {"paths": {"extracted_data": [str(csv1), str(csv2)]}}
+        )
 
         result = load_data(config=config, display=mock_display)
 
@@ -350,9 +360,9 @@ class TestLoadDataFunction:
 
         mock_display.get_all_logs.return_value = ["Log entry 1", "Log entry 2"]
 
-        config = DataLoaderConfig.from_dict({
-            "paths": {"extracted_data": [str(csv_path)]}
-        })
+        config = DataLoaderConfig.from_dict(
+            {"paths": {"extracted_data": [str(csv_path)]}}
+        )
 
         result = load_data(config=config, display=mock_display)
 
@@ -371,7 +381,9 @@ class TestProcessDataFunction:
         """Test that process_data() raises ValueError when both data and analysis_state are provided."""
         config = ProcessConfig.from_dict({})
 
-        with pytest.raises(ValueError, match="Provide either 'data' or 'analysis_state', not both"):
+        with pytest.raises(
+            ValueError, match="Provide either 'data' or 'analysis_state', not both"
+        ):
             process_data(
                 config=config,
                 display=mock_display,
@@ -386,7 +398,9 @@ class TestProcessDataFunction:
         """Test that process_data() raises ValueError when neither data nor analysis_state is provided."""
         config = ProcessConfig.from_dict({})
 
-        with pytest.raises(ValueError, match="Must provide either 'data' or 'analysis_state'"):
+        with pytest.raises(
+            ValueError, match="Must provide either 'data' or 'analysis_state'"
+        ):
             process_data(
                 config=config,
                 display=mock_display,

@@ -2,7 +2,6 @@
 
 import numpy as np
 import pandas as pd
-import pytest
 import arviz as az
 import xarray as xr
 
@@ -29,6 +28,7 @@ def create_mock_inference_data():
 
 def create_model_analysis_state():
     """Create a minimal ModelAnalysisState for testing."""
+
     def dummy_model(**kwargs):
         pass
 
@@ -72,7 +72,15 @@ class TestGetSummary:
         state = create_model_analysis_state()
         summary = state.get_summary()
 
-        expected_columns = ["mean", "sd", "hdi_3%", "hdi_97%", "r_hat", "ess_bulk", "ess_tail"]
+        expected_columns = [
+            "mean",
+            "sd",
+            "hdi_3%",
+            "hdi_97%",
+            "r_hat",
+            "ess_bulk",
+            "ess_tail",
+        ]
         for col in expected_columns:
             assert col in summary.columns, f"Missing expected column: {col}"
 
@@ -102,7 +110,6 @@ class TestGetSummary:
 
         # Get summary with rounding
         summary_rounded = state.get_summary(round_to=1)
-        summary_unrounded = state.get_summary()
 
         # Check that rounding was applied (values should differ)
         # Note: This is a weak test since values could coincidentally round to same
@@ -135,8 +142,7 @@ class TestGetSummary:
 
         # Manually set a cached summary
         mock_summary = pd.DataFrame(
-            {"mean": [1.0, 2.0], "sd": [0.1, 0.2]},
-            index=["test_var1", "test_var2"]
+            {"mean": [1.0, 2.0], "sd": [0.1, 0.2]}, index=["test_var1", "test_var2"]
         )
         state.diagnostics["summary"] = mock_summary
 
@@ -162,9 +168,9 @@ class TestGetSummaryRoundtrip:
         loaded = ModelAnalysisState.load(tmp_path)
 
         summary_after = loaded.get_summary()
-        assert isinstance(summary_after, pd.DataFrame), (
-            f"Expected DataFrame after roundtrip, got {type(summary_after)}"
-        )
+        assert isinstance(
+            summary_after, pd.DataFrame
+        ), f"Expected DataFrame after roundtrip, got {type(summary_after)}"
         pd.testing.assert_frame_equal(summary_before, summary_after)
 
 

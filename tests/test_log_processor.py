@@ -22,8 +22,6 @@ from inspect_ai.scorer import Score
 from hibayes.analysis import _load_extracted_data
 from hibayes.load import (
     base_extractor,
-    token_extractor,
-    tools_extractor,
 )
 from hibayes.load.configs.config import DataLoaderConfig
 from hibayes.load.load import (
@@ -213,7 +211,7 @@ def test_dataloaderconfig_cache_path_no_warning(caplog):
 def test_processor_unknown_extractor(tmp_path: Path):
     # This should raise an error when trying to get a non-existent extractor from registry
     with pytest.raises(KeyError, match="No registered does-not-exist found"):
-        cfg = DataLoaderConfig.from_dict(
+        DataLoaderConfig.from_dict(
             {
                 "extractors": {"enabled": ["base_extractor", "does-not-exist"]},
                 "paths": {"files_to_process": [str(tmp_path)]},

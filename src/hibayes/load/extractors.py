@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from inspect_ai.log import EvalLog, EvalPlan, EvalSample
 
