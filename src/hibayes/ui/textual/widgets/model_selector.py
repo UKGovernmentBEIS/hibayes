@@ -9,7 +9,6 @@ from textual.containers import HorizontalScroll, Vertical
 from textual.widgets import Button, ContentSwitcher
 
 from .model_section import ModelSection
-from .progress_panel import ProgressPanel
 
 
 def _safe_id(name: str) -> str:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
@@ -863,7 +862,9 @@ class AnalysisState:
         _ensure_dir(models_root)
 
         for model_state in self._models:
-            model_state.save(models_root / model_state.model_name, incremental=incremental)
+            model_state.save(
+                models_root / model_state.model_name, incremental=incremental
+            )
 
     @classmethod
     def load(cls, path: Path) -> "AnalysisState":
@@ -909,7 +910,7 @@ class AnalysisState:
             for p in comm_path.iterdir():
                 stem, suffix = p.stem, p.suffix.lower()
                 if suffix == ".png":
-                    continue # skip loading figures to save memory
+                    continue  # skip loading figures to save memory
                 elif suffix == ".csv":
                     communicate[stem] = pd.read_csv(p)
                 else:

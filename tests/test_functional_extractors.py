@@ -1,5 +1,5 @@
 from typing import Any, Dict
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from inspect_ai.log import (

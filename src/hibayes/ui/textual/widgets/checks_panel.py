@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 
 from rich.ansi import AnsiDecoder
 from rich.console import Group
@@ -94,7 +94,9 @@ class CheckDetailPanel(Static):
             return
         lines = []
         for k, v in self._details.items():
-            lines.append(f"  [cyan]{_escape_markup(str(k))}[/]: {_escape_markup(str(v))}")
+            lines.append(
+                f"  [cyan]{_escape_markup(str(k))}[/]: {_escape_markup(str(v))}"
+            )
         self.update("\n".join(lines))
 
 
@@ -150,14 +152,12 @@ class CheckEntry(Vertical):
             yield Toggle(id=f"toggle-{uid}")
             yield Static(icon, classes="check-icon")
             yield Static(self._check_name, classes="check-name", markup=False)
-            yield Static(f"[bold]{_escape_markup(self._result)}[/]", classes="check-result")
-        if self._plot_data:
-            yield CheckPlotPanel(
-                self._plot_data, classes="hidden", id=f"chkplot-{uid}"
+            yield Static(
+                f"[bold]{_escape_markup(self._result)}[/]", classes="check-result"
             )
-        yield CheckDetailPanel(
-            self._details, classes="hidden", id=f"chkdetail-{uid}"
-        )
+        if self._plot_data:
+            yield CheckPlotPanel(self._plot_data, classes="hidden", id=f"chkplot-{uid}")
+        yield CheckDetailPanel(self._details, classes="hidden", id=f"chkdetail-{uid}")
 
     def on_toggle_toggled(self, event: Toggle.Toggled) -> None:
         detail = self.query_one(CheckDetailPanel)
@@ -210,6 +210,9 @@ class ChecksDetailView(ScrollableContainer):
         plot_data: dict | None = None,
     ) -> None:
         entry = CheckEntry(
-            name, result, details, plot_data=plot_data,
+            name,
+            result,
+            details,
+            plot_data=plot_data,
         )
         self.mount(entry)
