@@ -314,13 +314,36 @@ def r_hat(threshold: float = 1.01):
 
     def check(state: ModelAnalysisState, display: ModellingDisplay = None):
         summary = state.get_summary()
-        da = summary.r_hat.values
+        r_hats = summary.r_hat
+        da = r_hats.values
         state.add_diagnostic("r_hat", da)
 
-        if np.all(da < threshold):
+        # ArviZ reports NaN R-hat for a parameter that is exactly constant in
+        # every draw (e.g. a dummy-coded reference level fixed at 0). Such a
+        # parameter carries no convergence information, so leave it out. A NaN
+        # on a parameter that does vary still counts as a failure. Constancy
+        # is decided from unrounded draws: the cached summary is rounded, so
+        # its sd cannot tell zero spread from a very small one.
+        nan_params = r_hats.index[r_hats.isna()]
+        if len(nan_params):
+            spread = az.summary(
+                state.inference_data,
+                stat_funcs={"range": np.ptp},
+                extend=False,
+                round_to="none",
+            )["range"]
+            constant = [p for p in nan_params if spread.get(p) == 0]
+            if constant:
+                if display:
+                    display.logger.info(
+                        f"R-hat check skipping constant parameters: {constant}"
+                    )
+                r_hats = r_hats.drop(constant)
+
+        if np.all(r_hats.values < threshold):
             return state, "pass"
         if display:
-            display.logger.info(f"High R-hat values: {da}")
+            display.logger.info(f"High R-hat values: {r_hats.values}")
         return state, "fail"
 
     return check

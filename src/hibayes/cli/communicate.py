@@ -28,7 +28,7 @@ def run_communicate(args, display=None):
         out=out,
         frequent_save=args.frequent_save,
     )
-    # Final save - use incremental if files already exist (from frequent saves or previous run)
+    # Final save - incremental only skips files this state already saved to (or loaded from) out
     incremental = (out / "data.parquet").exists()
     analysis_state.save(path=out, incremental=incremental)
 

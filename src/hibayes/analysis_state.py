@@ -40,6 +40,10 @@ def _load_json(fname: Path) -> Dict[str, Any]:
         return json.load(fp)
 
 
+def _resolved(path: Path) -> Path:
+    return Path(path).resolve()
+
+
 class ModelAnalysisState:
     """State of the model analysis. This class is used to store the model, model configuration, inference data, and diagnostics."""
 
@@ -77,6 +81,10 @@ class ModelAnalysisState:
         self._is_fitted: bool = is_fitted
         # Track what we last saved to detect changes for incremental saves
         self._saved_idata_signature: Optional[Dict[str, set]] = None
+        # Directories this object has saved to or been loaded from. Incremental
+        # saves only trust existing files in these directories; files left by
+        # another run (or another state) are always overwritten. See #94.
+        self._synced_dirs: set[Path] = set()
 
     @property
     def model_name(self) -> str:
@@ -313,10 +321,13 @@ class ModelAnalysisState:
         Args:
             path: Directory to save the model state to.
             incremental: If True, skip saving heavy immutable data (features, model.pkl)
-                         if they already exist on disk. Still saves inference_data and
-                         diagnostics which may change during communicate.
+                         if this object already wrote them to (or was loaded from)
+                         ``path``. Files in ``path`` left by anything else are
+                         overwritten. Still saves inference_data and diagnostics
+                         which may change during communicate.
         """
         _ensure_dir(path)
+        incremental = incremental and _resolved(path) in self._synced_dirs
 
         _dump_json(
             {
@@ -406,6 +417,8 @@ class ModelAnalysisState:
                 # Update saved signature after successful save
                 self._saved_idata_signature = self._get_idata_signature()
 
+        self._synced_dirs.add(_resolved(path))
+
     @classmethod
     def load(cls, path: Path) -> "ModelAnalysisState":
         """Recreate ModelAnalysisState from path."""
@@ -463,7 +476,7 @@ class ModelAnalysisState:
         if (path / "inference_data.nc").exists():
             inference_data = InferenceData.from_netcdf(path / "inference_data.nc")
 
-        return cls(
+        state = cls(
             model=model,
             model_config=model_config,
             platform_config=platform_config,
@@ -475,6 +488,8 @@ class ModelAnalysisState:
             diagnostics=diagnostics,
             is_fitted=is_fitted,
         )
+        state._synced_dirs.add(_resolved(path))
+        return state
 
 
 class AnalysisState:
@@ -523,6 +538,9 @@ class AnalysisState:
         self._display_stats: Dict[str, Any] = (
             display_stats if display_stats is not None else {}
         )
+        # Directories this state has saved to or been loaded from; see
+        # ModelAnalysisState._synced_dirs and #94.
+        self._synced_dirs: set[Path] = set()
 
     @property
     def data(self) -> pd.DataFrame:
@@ -782,10 +800,15 @@ class AnalysisState:
         Args:
             path: Directory to save the analysis state to.
             incremental: If True, skip saving heavy immutable data (data.parquet,
-                         processed_data.parquet, features.pkl) if they already exist
-                         on disk. Communicate outputs and model states are still saved.
+                         processed_data.parquet, features.pkl) if this state already
+                         wrote them to (or was loaded from) ``path``. Files in
+                         ``path`` left by another run are overwritten. Communicate
+                         outputs and model states are still saved.
         """
         _ensure_dir(path)
+        # Each model decides for itself whether its directory is in sync.
+        models_incremental = incremental
+        incremental = incremental and _resolved(path) in self._synced_dirs
 
         data_path = path / "data.parquet"
         if not incremental or not data_path.exists():
@@ -862,9 +885,17 @@ class AnalysisState:
         _ensure_dir(models_root)
 
         for model_state in self._models:
-            model_state.save(
-                models_root / model_state.model_name, incremental=incremental
-            )
+            model_dir = models_root / model_state.model_name
+            # Defence in depth for #96: ModelConfig rejects tags with path
+            # separators, but never write a model outside models/.
+            if model_dir.resolve().parent != models_root.resolve():
+                raise ValueError(
+                    f"Model name {model_state.model_name!r} would be saved outside "
+                    f"{models_root}; model names must be plain directory names."
+                )
+            model_state.save(model_dir, incremental=models_incremental)
+
+        self._synced_dirs.add(_resolved(path))
 
     @classmethod
     def load(cls, path: Path) -> "AnalysisState":
@@ -926,7 +957,7 @@ class AnalysisState:
                 if model_dir.is_dir():
                     models.append(ModelAnalysisState.load(model_dir))
 
-        return cls(
+        state = cls(
             data=data,
             processed_data=processed_data,
             models=models,
@@ -937,3 +968,5 @@ class AnalysisState:
             communicate=communicate,
             display_stats=display_stats,
         )
+        state._synced_dirs.add(_resolved(path))
+        return state

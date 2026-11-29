@@ -87,6 +87,14 @@ class ModelConfig:
         default_factory=dict
     )  # to allow for high degrees of customisation in the creation of new @model functions the user can provide additional kwargs that will be passed to the model builder.
 
+    def __post_init__(self) -> None:
+        if self.tag is not None and any(sep in str(self.tag) for sep in ("/", "\\")):
+            raise ValueError(
+                f"Model tag {self.tag!r} must not contain '/' or '\\'; it is used "
+                "as part of the model's directory name when the analysis state "
+                "is saved."
+            )
+
     def get_plot_params(self) -> List[str] | None:
         """Get a list of parameters to plot based on the configuration."""
         return self.main_effect_params
