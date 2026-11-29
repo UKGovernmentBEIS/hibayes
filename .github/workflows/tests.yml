@@ -1,0 +1,57 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in sync with the ruff rev in .pre-commit-config.yaml.
+  RUFF_VERSION: "0.1.15"
+
+jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Ruff lint
+        run: uvx ruff@${RUFF_VERSION} check --output-format=github src tests
+
+      - name: Ruff format
+        run: uvx ruff@${RUFF_VERSION} format --check src tests
+
+  test:
+    name: Pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Run tests
+        env:
+          MPLBACKEND: Agg
+        run: uv run --frozen pytest --cov=hibayes --cov-report=term

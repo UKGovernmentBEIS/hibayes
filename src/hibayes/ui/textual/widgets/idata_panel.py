@@ -55,7 +55,9 @@ class InferenceGroupPanel(Static):
                 dim_str = ", ".join(coord_info.get("dims", []))
                 dtype = coord_info.get("dtype", "")
                 preview = coord_info.get("values")
-                detail = f"    [cyan]{_esc(coord_name)}[/]  ({dim_str})  [dim]{dtype}[/]"
+                detail = (
+                    f"    [cyan]{_esc(coord_name)}[/]  ({dim_str})  [dim]{dtype}[/]"
+                )
                 if preview:
                     detail += f"  {' '.join(_esc(v) for v in preview)}"
                 lines.append(detail)

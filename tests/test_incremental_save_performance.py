@@ -20,14 +20,16 @@ def _dummy_model(features):
     pass
 
 
-def create_mock_inference_data(n_samples: int = 2000, n_chains: int = 4, n_params: int = 50) -> InferenceData:
+def create_mock_inference_data(
+    n_samples: int = 2000, n_chains: int = 4, n_params: int = 50
+) -> InferenceData:
     """Create a mock InferenceData object with realistic sizes."""
     # Create posterior samples - this is the heavy part
     posterior_data = {}
     for i in range(n_params):
         posterior_data[f"param_{i}"] = (
             ["chain", "draw"],
-            np.random.randn(n_chains, n_samples)
+            np.random.randn(n_chains, n_samples),
         )
 
     posterior = xr.Dataset(posterior_data)
@@ -44,12 +46,14 @@ def create_test_analysis_state(
 ) -> AnalysisState:
     """Create a test AnalysisState with realistic data sizes."""
     # Create data
-    data = pd.DataFrame({
-        "col1": np.random.randn(n_rows),
-        "col2": np.random.randn(n_rows),
-        "col3": np.random.randint(0, 100, n_rows),
-        "category": np.random.choice(["A", "B", "C", "D"], n_rows),
-    })
+    data = pd.DataFrame(
+        {
+            "col1": np.random.randn(n_rows),
+            "col2": np.random.randn(n_rows),
+            "col3": np.random.randint(0, 100, n_rows),
+            "category": np.random.choice(["A", "B", "C", "D"], n_rows),
+        }
+    )
 
     # Create features
     features = {
@@ -166,7 +170,9 @@ class TestIncrementalSavePerformance:
             start = time.perf_counter()
             analysis_state.save(out_path, incremental=True)
             incremental_save_times.append(time.perf_counter() - start)
-        avg_incremental_save_time = sum(incremental_save_times) / len(incremental_save_times)
+        avg_incremental_save_time = sum(incremental_save_times) / len(
+            incremental_save_times
+        )
 
         speedup = avg_full_save_time / avg_incremental_save_time
 
@@ -216,7 +222,9 @@ class TestIncrementalSavePerformance:
 
         # --- NEW BEHAVIOR: Frequent incremental saves after each model/communicator ---
         out_path_new = tmp_path / "new_behavior_frequent_incremental"
-        total_saves = n_models + n_communicators  # Save after each model and communicator
+        total_saves = (
+            n_models + n_communicators
+        )  # Save after each model and communicator
 
         start = time.perf_counter()
         # First save is full (establishes the baseline files)
@@ -228,13 +236,19 @@ class TestIncrementalSavePerformance:
 
         overhead = new_behavior_time / old_behavior_time
 
-        print(f"\n=== Old vs New Behavior Comparison ===")
-        print(f"Scenario: {n_models} models + {n_communicators} communicators = {total_saves} save points")
-        print(f"")
+        print("\n=== Old vs New Behavior Comparison ===")
+        print(
+            f"Scenario: {n_models} models + {n_communicators} communicators = {total_saves} save points"
+        )
+        print("")
         print(f"OLD (single save at end):              {old_behavior_time:.3f}s")
-        print(f"NEW (frequent incremental, {total_saves}x saves): {new_behavior_time:.3f}s")
-        print(f"")
-        print(f"Overhead of new behavior: {overhead:.2f}x ({(overhead - 1) * 100:.1f}% slower)")
+        print(
+            f"NEW (frequent incremental, {total_saves}x saves): {new_behavior_time:.3f}s"
+        )
+        print("")
+        print(
+            f"Overhead of new behavior: {overhead:.2f}x ({(overhead - 1) * 100:.1f}% slower)"
+        )
 
         # The new behavior with frequent incremental saves should have minimal overhead
         # compared to single save at end (less than 50% slower is acceptable for the
@@ -302,7 +316,9 @@ class TestIncrementalSaveCorrectness:
 
     def test_incremental_skips_data_parquet(self, tmp_path: Path):
         """Test that incremental save skips data.parquet if it exists."""
-        analysis_state = create_test_analysis_state(n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3)
+        analysis_state = create_test_analysis_state(
+            n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3
+        )
         out_path = tmp_path / "analysis_output"
 
         # First full save
@@ -317,11 +333,15 @@ class TestIncrementalSaveCorrectness:
         new_mtime = (out_path / "data.parquet").stat().st_mtime
 
         # File should not have been modified
-        assert original_mtime == new_mtime, "data.parquet should not be rewritten on incremental save"
+        assert (
+            original_mtime == new_mtime
+        ), "data.parquet should not be rewritten on incremental save"
 
     def test_incremental_skips_unchanged_inference_data(self, tmp_path: Path):
         """Test that incremental save skips inference_data when unchanged."""
-        analysis_state = create_test_analysis_state(n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3)
+        analysis_state = create_test_analysis_state(
+            n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3
+        )
         out_path = tmp_path / "analysis_output"
 
         # First full save
@@ -338,11 +358,15 @@ class TestIncrementalSaveCorrectness:
         new_mtime = (model_dir / "inference_data.nc").stat().st_mtime
 
         # inference_data should NOT be rewritten (signature unchanged)
-        assert new_mtime == original_mtime, "inference_data.nc should NOT be rewritten when unchanged"
+        assert (
+            new_mtime == original_mtime
+        ), "inference_data.nc should NOT be rewritten when unchanged"
 
     def test_incremental_saves_modified_inference_data(self, tmp_path: Path):
         """Test that incremental save saves inference_data when it has been modified."""
-        analysis_state = create_test_analysis_state(n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3)
+        analysis_state = create_test_analysis_state(
+            n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3
+        )
         out_path = tmp_path / "analysis_output"
 
         # First full save
@@ -363,18 +387,24 @@ class TestIncrementalSaveCorrectness:
         new_mtime = (model_dir / "inference_data.nc").stat().st_mtime
 
         # inference_data should be rewritten (signature changed)
-        assert new_mtime > original_mtime, "inference_data.nc should be rewritten when modified"
+        assert (
+            new_mtime > original_mtime
+        ), "inference_data.nc should be rewritten when modified"
 
     def test_incremental_still_saves_diagnostics(self, tmp_path: Path):
         """Test that incremental save still saves diagnostics."""
-        analysis_state = create_test_analysis_state(n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3)
+        analysis_state = create_test_analysis_state(
+            n_rows=100, n_models=1, n_samples=50, n_chains=1, n_params=3
+        )
         out_path = tmp_path / "analysis_output"
 
         # First full save
         analysis_state.save(out_path, incremental=False)
 
         model_dir = out_path / "models" / analysis_state.models[0].model_name
-        original_mtime = (model_dir / "diagnostics" / "diagnostics.json").stat().st_mtime
+        original_mtime = (
+            (model_dir / "diagnostics" / "diagnostics.json").stat().st_mtime
+        )
 
         # Add a new diagnostic
         analysis_state.models[0].add_diagnostic("new_metric", 42.0)
@@ -387,7 +417,9 @@ class TestIncrementalSaveCorrectness:
         new_mtime = (model_dir / "diagnostics" / "diagnostics.json").stat().st_mtime
 
         # diagnostics should be rewritten
-        assert new_mtime > original_mtime, "diagnostics.json should be rewritten on incremental save"
+        assert (
+            new_mtime > original_mtime
+        ), "diagnostics.json should be rewritten on incremental save"
 
 
 def run_timing_comparison():
@@ -465,6 +497,7 @@ def run_timing_comparison():
 
         # Add a new group to inference_data (simulating what a communicator might do)
         import xarray as xr
+
         new_group_data = xr.Dataset({"new_var": (["x"], [1, 2, 3])})
         analysis_state.models[0].inference_data.add_groups(predictions=new_group_data)
 

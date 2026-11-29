@@ -65,6 +65,7 @@ class HiBayesApp(App):
     def on_worker_state_changed(self, event) -> None:
         """Exit the app when the pipeline worker finishes."""
         from textual.worker import WorkerState
+
         if event.worker.name == "pipeline" and event.state == WorkerState.SUCCESS:
             footer = self.query_one(AppFooter)
             footer.status = "Pipeline complete. Press Ctrl+C to exit."

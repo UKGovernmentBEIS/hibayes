@@ -1954,12 +1954,12 @@ class TestDummyCoding:
             sample_calls = [c[0][0] for c in mock_sample.call_args_list]
             # After fix: should use "group_effects_raw" or similar
             # Before fix: would use "group_effects" causing collision
-            assert "group_effects" not in sample_calls, (
-                "Sample site should not use 'group_effects' name"
-            )
-            assert "group_effects_raw" in sample_calls, (
-                "Sample site should use 'group_effects_raw' name"
-            )
+            assert (
+                "group_effects" not in sample_calls
+            ), "Sample site should not use 'group_effects' name"
+            assert (
+                "group_effects_raw" in sample_calls
+            ), "Sample site should use 'group_effects_raw' name"
 
 
 class TestOrderedLogContinuousEffects:
