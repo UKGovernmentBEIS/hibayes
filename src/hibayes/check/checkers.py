@@ -674,7 +674,11 @@ def posterior_predictive_plot(
                 verdict = "NA"
         else:  # hist
             # Combine plot_kwargs with hist defaults for posterior
-            sims = np.asarray(pp_samples["obs"]).ravel()
+            # Read from the stored group: pp_samples only exists when this call
+            # generated the predictions.
+            sims = np.asarray(
+                state.inference_data.posterior_predictive["obs"].values
+            ).ravel()
             obs = np.asarray(state.features["obs"]).ravel()
             post_hist_kwargs = {"bins": 30, "alpha": 0.7, "label": "posterior-pred"}
             post_hist_kwargs.update(plot_kwargs)
