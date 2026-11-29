@@ -266,3 +266,28 @@ class TestPosteriorPredictiveNumSamples:
 
         with pytest.raises(ValueError, match="num_samples"):
             posterior_predictive_plot(num_samples=0)
+
+
+class TestPosteriorPredictiveHist:
+    """kind='hist' must work whether or not predictions were generated this call."""
+
+    def test_hist_reuses_existing_posterior_predictive(self):
+        state = _unpredicted_state()
+        state, _ = posterior_predictive_plot(num_samples=20, interactive=False)(
+            state, _make_display(can_prompt=False)
+        )
+        # The group now exists, so this call skips Predictive and must still plot.
+        state, verdict = posterior_predictive_plot(kind="hist", interactive=False)(
+            state, _make_display(can_prompt=False)
+        )
+
+        assert verdict == "NA"
+        assert _n_predictive_draws(state) == 20
+
+    def test_hist_with_fresh_predictions(self):
+        state, verdict = posterior_predictive_plot(
+            num_samples=20, kind="hist", interactive=False
+        )(_unpredicted_state(), _make_display(can_prompt=False))
+
+        assert verdict == "NA"
+        assert _n_predictive_draws(state) == 20
