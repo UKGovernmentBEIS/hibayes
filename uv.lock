@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -1719,6 +1719,7 @@ dependencies = [
     { name = "numpyro" },
     { name = "pandas" },
     { name = "plotext" },
+    { name = "psutil" },
     { name = "pyarrow" },
     { name = "pytz" },
     { name = "rich" },
@@ -1766,6 +1767,7 @@ requires-dist = [
     { name = "plotext", specifier = ">=5.3.2" },
     { name = "plotly", marker = "extra == 'docs'", specifier = ">=5.17.0" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.2.0" },
+    { name = "psutil", specifier = ">=5.9.0" },
     { name = "pyarrow", specifier = ">=20.0.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },

@@ -96,3 +96,21 @@ configure_computation_platform(config, display)  # <1>
 **Out of memory on GPU**: Reduce `gpu_memory_fraction` or switch to `chain_method: sequential`.
 
 **Slow on CPU**: Ensure `num_devices` matches your available cores, and use `chain_method: parallel`.
+
+## Memory preflight
+
+Before every fit, hibayes estimates how much **additional** memory the fit will need, reads the machine's current memory, and warns if the estimate is larger than what is available. It is advisory: the fit always continues, nothing is paused, and there is nothing to configure.
+
+```text
+Memory preflight | Backend: CPU | Chains: 4 | Sequential | Draws kept per chain: 2000
+  Host RAM: 9.0 GiB available of 32.0 GiB (23.0 GiB used); this process uses 1.2 GiB
+  Minimum estimate (RAM): 15.0 GiB
+  Likely estimate (RAM): 15.6 GiB (based on runs of HiBayes's built-in regressions, not specific to this run)
+WARNING - Memory preflight: Minimum estimate of additional memory (15.0 GiB) exceeds available RAM (9.0 GiB) by approximately 6.0 GiB. The likely estimate based on runs of HiBayes's built-in regressions is 15.6 GiB. Continuing automatically.
+```
+
+The minimum estimate covers the fit's own arrays. The likely estimate adds a typical allowance for the memory JAX uses to compile the model. A per-component breakdown is not shown on screen; it is written to `logs/logs_model.txt` when the analysis state is saved.
+
+When `fit()` is called from your own code without a display, the report lines are logged at `INFO` level, so they only appear if you have configured logging (for example `logging.basicConfig(level=logging.INFO)`). A warning is always printed.
+
+A compact summary (`Memory status`, `Memory estimate`, `Memory host`, `Memory devices`) stays pinned at the top of the statistics panel while the fit runs, with any warning in red, and is overwritten at the start of the next fit.

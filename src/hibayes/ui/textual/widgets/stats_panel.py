@@ -45,8 +45,12 @@ class StatsPanel(Static):
 
     def _refresh_content(self) -> None:
         lines = []
-        for k, v in self._stats.items():
+        # Memory preflight fields stay pinned to the top, warnings in red.
+        pinned = [k for k in self._stats if str(k).startswith("Memory ")]
+        for k in pinned + [k for k in self._stats if k not in pinned]:
+            v = str(self._stats[k])
+            style = "bold red" if k in pinned and v.startswith("WARNING") else "green"
             lines.append(
-                f"[cyan]{_escape_markup(str(k))}[/]: [green]{_escape_markup(str(v))}[/]"
+                f"[cyan]{_escape_markup(str(k))}[/]: [{style}]{_escape_markup(v)}[/]"
             )
         self.update("\n".join(lines))
