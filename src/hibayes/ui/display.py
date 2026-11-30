@@ -275,8 +275,14 @@ class ModellingDisplay:
         self.stats_table.add_column("Statistic", style="cyan")
         self.stats_table.add_column("Value", style="green")
 
-        for key, value in self.stats.items():
-            self.stats_table.add_row(key, str(value))
+        # Memory preflight fields stay pinned to the top, warnings in red.
+        pinned = [k for k in self.stats if str(k).startswith("Memory ")]
+        for key in pinned + [k for k in self.stats if k not in pinned]:
+            value = str(self.stats[key])
+            warn = key in pinned and value.startswith("WARNING")
+            self.stats_table.add_row(
+                key, Text(value, style="bold red") if warn else value
+            )
 
         self.body_layout["stats"].update(self.stats_table)
 
