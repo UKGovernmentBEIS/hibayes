@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 
 import arviz as az
@@ -483,6 +485,93 @@ class TestCompiledAnalysis:
     def test_custom_models_are_analysed_too(self):
         est = estimate_fit_memory(make_mcmc(chains=2), (toy_features(),), EXTRA)
         assert est.components[memory.COMPILED_TEMPORARIES] > 0
+
+    def test_data_is_an_input_of_the_compiled_function_not_a_constant(self):
+        seen = []
+
+        def model(x):
+            seen.append(x)
+            loc = numpyro.sample("loc", dist.Normal(0, 1))
+            numpyro.sample("y", dist.Normal(loc, 1), obs=x)
+
+        x = np.ones(1000, dtype=np.float32)
+        shapes = trace_model_shapes(model, (x,))
+        seen.clear()
+        stats = memory.compiled_memory_analysis(model, (x,), shapes)
+        assert seen and all(isinstance(v, jax.core.Tracer) for v in seen)
+        assert stats["argument"] >= x.nbytes  # the compiler counts it as an argument
+
+    def test_model_needing_concrete_values_is_compiled_with_its_data_closed_over(self):
+        seen = []
+
+        def model(idx):
+            seen.append(idx)
+            n = int(np.asarray(idx).max()) + 1  # needs values, like accuracy_comparison
+            loc = numpyro.sample("loc", dist.Normal(0, 1).expand([n]))
+            numpyro.sample("y", dist.Normal(loc[idx], 1), obs=jnp.zeros(6))
+
+        idx = jnp.arange(6) % 3
+        shapes = trace_model_shapes(model, (idx,))
+        assert not shapes.abstract_data
+        seen.clear()
+        assert memory.compiled_memory_analysis(model, (idx,), shapes)["temp"] > 0
+        # No abstract attempt: JAX never frees the constants of a failed trace.
+        assert seen and not any(isinstance(v, jax.core.Tracer) for v in seen)
+
+        # Shapes that do not record it: abstract data is tried, then closed over.
+        seen.clear()
+        unknown = dataclasses.replace(shapes, abstract_data=True)
+        assert memory.compiled_memory_analysis(model, (idx,), unknown)["temp"] > 0
+        assert isinstance(seen[0], jax.core.Tracer)
+        assert not isinstance(seen[-1], jax.core.Tracer)
+
+    def test_compile_memory_is_not_a_multiple_of_the_data(self):
+        """Peak RSS growth of the compile step, in a fresh process so that the
+        high-water mark is this test's own. With the data embedded as constants
+        the growth at 10M rows was about five times the data; with abstract
+        data it is under one times (tracing and compiling still allocate a few
+        data-shaped buffers), so the bound of twice the data separates the two.
+        """
+        script = """
+import resource
+
+import jax.numpy as jnp
+import numpyro
+import numpyro.distributions as dist
+
+from hibayes.model import memory
+
+
+def model(features):
+    mu = numpyro.sample("mu", dist.Normal(0, 1))
+    z = numpyro.sample("z", dist.Normal(0, 1).expand([50]))
+    logits = mu + z[features["group_index"]]
+    numpyro.sample("obs", dist.Bernoulli(logits=logits), obs=features["obs"])
+
+
+def growth(rows):
+    features = {"group_index": jnp.arange(rows) % 50, "obs": jnp.arange(rows) % 2}
+    data = sum(v.nbytes for v in features.values())
+    shapes = memory.trace_model_shapes(model, (features,))
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    memory.compiled_memory_analysis(model, (features,), shapes)
+    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return (after - before) * 1024, data
+
+
+small, _ = growth(10_000)
+large, data = growth(10_000_000)
+print(small, large, data)
+"""
+        resource = pytest.importorskip("resource")  # not on Windows
+        if sys.platform == "darwin":
+            pytest.skip("ru_maxrss is in bytes on macOS")
+        del resource
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=True
+        )
+        small, large, data = map(int, result.stdout.split())
+        assert large < small + 2 * data
 
 
 class TestUnavailable:

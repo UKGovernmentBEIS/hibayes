@@ -58,7 +58,8 @@ What the components in the report cover:
   any aggregation), computed by ``az.from_numpyro``.
 * Model and gradient temporaries (compiled): XLA's ``memory_analysis()`` figure
   for the scratch buffers of one log-density-and-gradient evaluation, per chain
-  running at once. Under 4 MiB for the built-in models.
+  running at once. About 5 MiB or less for the built-in models at the
+  validation size below; it grows with the number of rows.
 * Stacking and conversion copies: phases 3 and 4 above.
 
 Minimum and likely estimates
@@ -113,23 +114,26 @@ Validation
 Real fits of every built-in model on CPU (JAX 0.9, NumPyro 0.20; about 20,000
 parameters, 4 chains x 500 draws, one process per fit, growth in process RSS):
 
-* The preflight takes 0.5-1.2 s, almost all of it the gradient compilation.
-* The minimum estimate was 33-67% of measured growth. Array memory itself is
+* The preflight takes 0.35-1.2 s, almost all of it the gradient compilation,
+  and leaves 30-40 MiB of process memory behind (up to 80 MiB for
+  ``ordered_logistic_model``). That memory has been freed and can be reused
+  by the fit, but the allocator does not return it to the system.
+* The minimum estimate was 33-66% of measured growth. Array memory itself is
   estimated well (763 MiB measured against 765 MiB for ``two_level``); the
-  memory that grows with the number of draws was within 8% for seven of ten
+  memory that grows with the number of draws was within 4% for six of ten
   configurations.
-* The rest is JAX compilation: 0.35-0.85 GiB per fit whatever the data size
-  (200 or 20,000 rows differed by about 60 MiB), released by
+* The rest is JAX compilation: 0.25-0.75 GiB per fit whatever the data size
+  (200 or 20,000 rows differed by about 65 MiB), released by
   ``jax.clear_caches()`` plus ``malloc_trim``. The largest parts are the many
   one-operation programs compiled while NumPyro finds initial values, and the
   sampler step, which NumPyro recompiles for every sequential chain because
   HiBayes passes ``features`` as a dict (an unhashable cache key).
 * Still under-estimated: models with many small parameter arrays (the
-  three-level models), by 17-25% of the draw-dependent memory, because the
+  three-level models), by 27-29% of the draw-dependent memory, because the
   allocator keeps the freed chain-stacking copies and the conversion allocates
   on top of them; and parallel chains, by about 22% of the draw-dependent
-  memory (minimum estimate 66-70% of measured at 300-500 draws, likely
-  estimate 90-98%).
+  memory (minimum estimate 65-71% of measured at 300-500 draws, likely
+  estimate 92-98%).
 
 Logging
 -------
@@ -153,7 +157,14 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
+import arviz as az
+import jax
+import jax.numpy as jnp
 import numpy as np
+import psutil
+from numpyro import handlers
+from numpyro.distributions.transforms import biject_to
+from numpyro.infer.util import potential_energy
 
 from ..utils import init_logger
 
@@ -173,7 +184,7 @@ COMPILED_TEMPORARIES = "Model and gradient temporaries (compiled)"
 
 # Host memory a fit uses for JAX tracing and compilation, which no shape or
 # buffer arithmetic can see. Measured, not derived: fits of every built-in
-# model on CPU (JAX 0.9, NumPyro 0.20) grew by 0.35-0.85 GiB beyond their
+# model on CPU (JAX 0.9, NumPyro 0.20) grew by 0.25-0.75 GiB beyond their
 # arrays whatever the data size, about 0.5 GiB for the first chain plus about
 # 45 MiB for each further sequential chain (NumPyro recompiles the sampler step
 # per chain). It is added to the minimum estimate to give the likely estimate.
@@ -209,6 +220,9 @@ class ModelShapes:
     posterior: Dict[str, Shape]  # constrained sample sites + deterministic sites
     unconstrained: Dict[str, Shape]  # latent sites in unconstrained space
     log_likelihood: Dict[str, Shape]  # pointwise log-probability per observed site
+    # False if the model could not be traced with abstract array arguments (it
+    # reads their values), so later traces should not try that again.
+    abstract_data: bool = True
 
 
 @dataclass(frozen=True)
@@ -310,11 +324,6 @@ def trace_model_shapes(
     traced abstractly is run once for real (one draw from the prior), so that
     every model, built-in or custom, gets an estimate.
     """
-    import jax
-    import jax.numpy as jnp
-    from numpyro import handlers
-    from numpyro.distributions.transforms import biject_to
-
     leaves, treedef = jax.tree.flatten((model_args, model_kwargs or {}))
     key = jax.ShapeDtypeStruct((2,), jnp.uint32)
 
@@ -340,9 +349,11 @@ def trace_model_shapes(
         for i, leaf in enumerate(leaves)
         if _is_array(leaf)
     }
+    abstract_data = True
     try:
         out = jax.eval_shape(inspect, key, abstract)
     except Exception:
+        abstract_data = False
         try:
             if not abstract:
                 raise
@@ -358,7 +369,10 @@ def trace_model_shapes(
         return {k: (tuple(v.shape), np.dtype(v.dtype)) for k, v in group.items()}
 
     return ModelShapes(
-        as_shapes(out["post"]), as_shapes(out["unc"]), as_shapes(out["ll"])
+        as_shapes(out["post"]),
+        as_shapes(out["unc"]),
+        as_shapes(out["ll"]),
+        abstract_data,
     )
 
 
@@ -373,21 +387,42 @@ def compiled_memory_analysis(
     this *compiles*, so it takes around a second rather than milliseconds. The
     compiled function is not the one NumPyro later runs, and nothing is
     executed.
-    """
-    import jax
-    from numpyro.infer.util import potential_energy
 
+    Array arguments are abstract inputs of the compiled function, as they are
+    inputs of the function NumPyro runs, so the data is not copied into the
+    program (which cost about five times the data in process memory; tracing
+    and compiling still use somewhat under one times). A model that needs
+    the *values* of an array argument is compiled with its arguments closed
+    over instead, which embeds them in the program as constants. When
+    ``shapes`` already records that (``abstract_data`` is False) the abstract
+    attempt is skipped: JAX keeps the NumPy constants of a trace that fails
+    alive for the rest of the process, so a failed attempt is not free.
+    """
     params = {
         name: jax.ShapeDtypeStruct(shape, dtype)
         for name, (shape, dtype) in shapes.unconstrained.items()
     }
+    leaves, treedef = jax.tree.flatten(model_args)
+    abstract = {
+        i: jax.ShapeDtypeStruct(
+            tuple(leaf.shape), jax.dtypes.canonicalize_dtype(leaf.dtype)
+        )
+        for i, leaf in enumerate(leaves)
+        if _is_array(leaf) and shapes.abstract_data
+    }
 
-    def potential(z):
-        return potential_energy(model, model_args, {}, z)
+    def potential(z, arrays):
+        merged = [arrays.get(i, leaf) for i, leaf in enumerate(leaves)]
+        return potential_energy(model, jax.tree.unflatten(treedef, merged), {}, z)
 
-    stats = (
-        jax.jit(jax.value_and_grad(potential)).lower(params).compile().memory_analysis()
-    )
+    # Differentiated with respect to z only (argnums=0).
+    compute = jax.jit(jax.value_and_grad(potential))
+    try:
+        stats = compute.lower(params, abstract).compile().memory_analysis()
+    except Exception:
+        if not abstract:
+            raise
+        stats = compute.lower(params, {}).compile().memory_analysis()
     out = {}
     for name in (
         "temp",
@@ -476,8 +511,6 @@ def _backend_and_devices(chain_method: Any, num_chains: int) -> Tuple[str, List[
     The backend is the one JAX actually defaults to, not the requested one, so
     a CPU fit on a machine with GPUs is a CPU fit.
     """
-    import jax
-
     backend = jax.default_backend()
     devices = jax.local_devices()
     if chain_method == "parallel" and num_chains > 1:
@@ -506,9 +539,6 @@ def estimate_fit_memory(
     :func:`compiled_memory_analysis`); if that fails the rest of the estimate
     is kept and the temporaries are reported as unavailable.
     """
-    import arviz as az
-    import jax
-
     kernel = mcmc.sampler
     chains = int(mcmc.num_chains)
     draws = int(mcmc.num_samples) // int(mcmc.thinning)
@@ -796,8 +826,6 @@ def _reusable_allocator_bytes(device_id: int) -> Tuple[int | None, int | None]:
     ``headroom`` is how far live allocations are below its limit. Both are
     None when JAX does not report them.
     """
-    import jax
-
     device = next(d for d in jax.local_devices() if d.id == device_id)
     stats = device.memory_stats() or {}
     in_use, pool = stats.get("bytes_in_use"), stats.get("pool_bytes")
@@ -841,8 +869,6 @@ def get_memory_stats(device_ids: Sequence[int] = ()) -> MemoryStats:
     """
     host, rss = PoolStats(note="unavailable"), None
     try:
-        import psutil
-
         vm = psutil.virtual_memory()
         host = PoolStats(total=vm.total, used=vm.used, available=vm.available)
         rss = psutil.Process().memory_info().rss
