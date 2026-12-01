@@ -88,7 +88,7 @@ HiBayES includes interactive checks to ensure model appropriateness. For example
 
 ![Prior predictive check interface](figs/prior-pred.png){width=500}
 
-Results are saved in the output directory as an `analysis_state` object containing all analysis results.
+Results are saved in the output directory as an `analysis_state` object containing all analysis results. Each run also writes a log file to `logs/` in the output directory as it goes, so it is the place to look if a run fails or is killed; see [Logs](analysis-state.qmd#logs).
 
 ## Basic Usage
 

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import contextlib
 import datetime
 import logging
 import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from ...utils.logger import init_logger
-from ..logger import LogCaptureHandler
+from ...utils import init_logger
+from ...utils.logger import is_forwarding, log_to_file
+from ..logger import capture_logs
 
 
 class TextualDisplay:
@@ -165,7 +165,16 @@ class TextualDisplay:
         header = self._app.query_one(AppHeader)
         header.title = title
 
-    def update_logs(self, log_entry: str) -> None:
+    def update_logs(self, log_entry: str, level: int = logging.INFO) -> None:
+        # persist synchronously, before (and independently of) the UI update
+        log_to_file(log_entry, level)
+        if level >= logging.WARNING and not is_forwarding():
+            # captured records come with their level; say it for the others too
+            log_entry = f"{logging.getLevelName(level)}: {log_entry}"
+        self._display_log(log_entry)
+
+    def _display_log(self, log_entry: str) -> None:
+        """Add an entry to the logs panel and the in-memory history only."""
         ts = datetime.datetime.now().strftime("%H:%M:%S")
         entry = f"[{ts}] {log_entry}"
         self.logs.append(entry)
@@ -182,33 +191,9 @@ class TextualDisplay:
         panel = self._app.query_one(LogsPanel)
         panel.append_log(entry)
 
-    @contextlib.contextmanager
     def capture_logs(self, logger_names: list[str] | None = None):
         """Context manager to capture logs -- same logic as ModellingDisplay."""
-        if logger_names is None:
-            logger_names = ["jax", "numpyro", "absl", "arviz", None]
-
-        existing_handlers: list[tuple] = []
-        for name in logger_names:
-            lgr = logging.getLogger(name)
-            for handler in lgr.handlers:
-                existing_handlers.append((lgr, handler))
-                lgr.removeHandler(handler)
-
-        handlers: list[tuple] = []
-        for name in logger_names:
-            lgr = logging.getLogger(name)
-            handler = LogCaptureHandler(self.update_logs)
-            lgr.addHandler(handler)
-            handlers.append((lgr, handler))
-
-        try:
-            yield
-        finally:
-            for lgr, handler in handlers:
-                lgr.removeHandler(handler)
-            for lgr, handler in existing_handlers:
-                lgr.addHandler(handler)
+        return capture_logs(self.update_logs, logger_names)
 
     # -- statistics -----------------------------------------------------------
 
@@ -387,7 +372,7 @@ class TextualDisplay:
         ylim: tuple[float, float] | None = None,
         title: str = "",
     ) -> None:
-        self.update_logs(f"Plot: {title}")
+        self._display_log(f"Plot: {title}")
         # Stash so the next add_check() can attach it to the check entry
         self._pending_plot_data = {
             "series": series if isinstance(series, list) else [series],
@@ -509,7 +494,7 @@ class TextualDisplay:
     def update_body_content(self, content: Any) -> None:
         # Rich renderables can't be directly shown in Textual.
         # Log a note instead.
-        self.update_logs("[body content updated]")
+        self._display_log("[body content updated]")
 
     # -- persistence / introspection ------------------------------------------
 

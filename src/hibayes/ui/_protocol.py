@@ -35,7 +35,14 @@ class Display(Protocol):
     def update_header(self, text: str) -> None:
         ...
 
-    def update_logs(self, log_entry: str) -> None:
+    def update_logs(self, log_entry: str, level: int = logging.INFO) -> None:
+        """Add a message to the display's logs.
+
+        `level` is the logging level of the message; the built-in displays
+        pass it on to the persistent log file. Displays written before it was
+        added, with `update_logs(self, log_entry)`, still work but are
+        deprecated: see `hibayes.ui.logger.display_message`.
+        """
         ...
 
     def capture_logs(

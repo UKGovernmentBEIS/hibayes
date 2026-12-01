@@ -1,4 +1,3 @@
-import contextlib
 import datetime
 import logging
 import sys
@@ -23,8 +22,9 @@ from rich.prompt import Confirm
 from rich.table import Table
 from rich.text import Text
 
-from ..utils.logger import init_logger
-from .logger import LogCaptureHandler
+from ..utils import init_logger
+from ..utils.logger import is_forwarding, log_to_file
+from .logger import capture_logs
 from .plot import plotextMixin
 
 
@@ -159,8 +159,12 @@ class ModellingDisplay:
     def show_inference_summary(self, summary: dict) -> None:
         pass
 
-    def update_logs(self, log_entry):
-        """Callback for LogCaptureHandler to update logs panel."""
+    def update_logs(self, log_entry, level=logging.INFO):
+        """Add a message to the logs panel and the persistent log file."""
+        log_to_file(log_entry, level)
+        if level >= logging.WARNING and not is_forwarding():
+            # captured records come with their level; say it for the others too
+            log_entry = f"{logging.getLevelName(level)}: {log_entry}"
         timestamped_entry = (
             f"[{datetime.datetime.now().strftime('%H:%M:%S')}] {log_entry}"
         )
@@ -173,38 +177,9 @@ class ModellingDisplay:
             Panel("\n".join(self.logs), title="Logger output", border_style="dim white")
         )
 
-    @contextlib.contextmanager
     def capture_logs(self, logger_names=None):
         """Context manager to capture logs from specified loggers."""
-        if logger_names is None:
-            logger_names = ["jax", "numpyro", "absl", "arviz", None]
-
-        # remove existing handers will add them back in at the end
-        existing_handlers = []
-        for name in logger_names:
-            logger = logging.getLogger(name)
-            for handler in logger.handlers:
-                existing_handlers.append((logger, handler))
-                logger.removeHandler(handler)
-
-        # Create and add handlers to all specified loggers
-        handlers = []
-        for name in logger_names:
-            logger = logging.getLogger(name)
-            handler = LogCaptureHandler(self.update_logs)
-            logger.addHandler(handler)
-            handlers.append((logger, handler))
-
-        try:
-            yield
-        finally:
-            # Remove all handlers
-            for logger, handler in handlers:
-                logger.removeHandler(handler)
-
-            # restore original handlers
-            for logger, handler in existing_handlers:
-                logger.addHandler(handler)
+        return capture_logs(self.update_logs, logger_names)
 
     def start(self):
         """Start the live display."""

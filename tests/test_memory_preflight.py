@@ -32,6 +32,7 @@ from hibayes.model.memory import (
 from hibayes.model.models import accuracy_comparison, two_level_group_binomial
 from hibayes.platform import PlatformConfig
 from hibayes.ui import ModellingDisplay
+from hibayes.utils import file_logging
 
 GIB = 1024**3
 EXTRA = ("potential_energy", "energy")
@@ -1073,16 +1074,21 @@ class TestOnScreenReport:
 
 
 class TestStageLogs:
+    @pytest.mark.parametrize("log_format", ["log", "txt"])
     def test_report_and_warning_reach_the_saved_model_stage_log(
-        self, tmp_path, host_stats
+        self, tmp_path, host_stats, monkeypatch, log_format
     ):
         import pandas as pd
 
+        monkeypatch.setenv("HIBAYES_LOG_FORMAT", log_format)
         host_stats(1024)
         display = ModellingDisplay()
-        with display.capture_logs():
-            mcmc = make_mcmc(two_level_group_binomial(), chains=2)
-            report_fit_memory(mcmc, (toy_features(),), EXTRA, display=display)
+        with file_logging(tmp_path, "model") as log_file:
+            with display.capture_logs():
+                mcmc = make_mcmc(two_level_group_binomial(), chains=2)
+                report_fit_memory(mcmc, (toy_features(),), EXTRA, display=display)
+            # the run's log file has it all before the fit starts
+            written = log_file.read_text() if log_file else None
         logs = display.get_all_logs()
         assert sum("Memory preflight | Backend" in entry for entry in logs) == 1
         warnings = [entry for entry in logs if "WARNING" in entry]
@@ -1095,7 +1101,10 @@ class TestStageLogs:
         state = AnalysisState(data=pd.DataFrame({"score": [1.0]}))
         state.logs["model"] = logs  # as hibayes.analysis.model does after the stage
         state.save(tmp_path)
-        saved = (tmp_path / "logs" / "logs_model.txt").read_text()
+        # the per-stage file is only written on request (HIBAYES_LOG_FORMAT=txt)
+        stage_log = tmp_path / "logs" / "logs_model.txt"
+        assert stage_log.exists() == (log_format == "txt")
+        saved = written if log_format == "log" else stage_log.read_text()
         assert "Memory preflight | Backend" in saved
         assert "available RAM" in saved and "Continuing automatically." in saved
         assert "Estimated additional memory for the fit:" in saved
