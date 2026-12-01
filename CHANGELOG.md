@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.1](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.0...v1.0.1) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **logging:** `AnalysisState.save()` no longer writes `logs/logs_<stage>.txt`; each run writes one `.log` file instead. Set `HIBAYES_LOG_FORMAT=txt` to keep the per-stage files. In scripts and notebooks, call `logging.basicConfig()` before the first HiBayES call, because the log file handler is added to the root logger.
+
+### Features
+
+* **logging:** write a persistent log file for every run ([#104](https://github.com/UKGovernmentBEIS/hibayes/issues/104)) ([f0c6362](https://github.com/UKGovernmentBEIS/hibayes/commit/f0c6362cdb5b96124e2d36ffd5d1f98531208283))
+
 ## 1.0.0 (2026-12-01)
 
 Changes made before releases were automated.
