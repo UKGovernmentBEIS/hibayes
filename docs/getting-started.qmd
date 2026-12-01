@@ -14,34 +14,40 @@ This package is currently in development. Functionality will change and bugs are
 
 ## Installation
 
-### From Source
+HiBayES is on [PyPI](https://pypi.org/project/hibayes/) and needs Python 3.12 or later.
 
 Using pip:
 ```bash
-git clone git@github.com:UKGovernmentBEIS/hibayes.git
-cd hibayes
-pip install -e .
+pip install hibayes
 ```
 
 Using uv (recommended):
 ```bash
-git clone git@github.com:UKGovernmentBEIS/hibayes.git
-cd hibayes
-uv venv .venv
-uv sync  # if you want to exactly match dependencies
-uv pip install -e .
-```
-
-Or install directly without cloning:
-```bash
-uv pip install git+https://github.com/UKGovernmentBEIS/hibayes.git
+uv add hibayes         # in a uv project
+uv pip install hibayes # in an existing environment
 ```
 
 ### GPU Support
 
 For GPU acceleration during model fitting:
 ```bash
-uv pip install "git+https://github.com/UKGovernmentBEIS/hibayes.git[gpu]"
+pip install "hibayes[gpu]"
+```
+
+### From Source
+
+Install from a clone if you want to run the bundled examples, read the source or contribute:
+```bash
+git clone https://github.com/UKGovernmentBEIS/hibayes.git
+cd hibayes
+uv venv .venv
+uv sync  # if you want to exactly match dependencies
+uv pip install -e .
+```
+
+To install the latest unreleased code without cloning:
+```bash
+uv pip install git+https://github.com/UKGovernmentBEIS/hibayes.git
 ```
 
 ### Development Setup
