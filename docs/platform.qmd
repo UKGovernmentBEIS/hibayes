@@ -109,8 +109,8 @@ Memory preflight | Backend: CPU | Chains: 4 | Sequential | Draws kept per chain:
 WARNING - Memory preflight: Minimum estimate of additional memory (15.0 GiB) exceeds available RAM (9.0 GiB) by approximately 6.0 GiB. The likely estimate based on runs of HiBayes's built-in regressions is 15.6 GiB. Continuing automatically.
 ```
 
-The minimum estimate covers the fit's own arrays. The likely estimate adds a typical allowance for the memory JAX uses to compile the model. A per-component breakdown is not shown on screen; it is written to `logs/logs_model.txt` when the analysis state is saved.
+The minimum estimate covers the fit's own arrays. The likely estimate adds a typical allowance for the memory JAX uses to compile the model. A per-component breakdown is not shown on screen; it is written to the run's [log file](analysis-state.qmd#logs) before the fit starts, so it is there even if the fit is killed.
 
-When `fit()` is called from your own code without a display, the report lines are logged at `INFO` level, so they only appear if you have configured logging (for example `logging.basicConfig(level=logging.INFO)`). A warning is always printed.
+When `fit()` is called from your own code without a display, the report lines are logged at `INFO` level. They go to the run's log file if one is open, and appear on screen only if you configured logging yourself before the first HiBayES call (for example `logging.basicConfig(level=logging.INFO)`; see the note under [Logs](analysis-state.qmd#logs) on why it has to come first). A warning is always printed.
 
 A compact summary (`Memory status`, `Memory estimate`, `Memory host`, `Memory devices`) stays pinned at the top of the statistics panel while the fit runs, with any warning in red, and is overwritten at the start of the next fit.

@@ -332,7 +332,7 @@ Everything lands in the `--out` dir:
 ├── data.parquet              # raw extracted rows
 ├── processed_data.parquet
 ├── features.pkl / coords.json / dims.json
-├── logs/                     # per-stage logs
+├── logs/                     # one <timestamp>_<command>_<id>.log per run, written live (survives crashes; has the traceback of a failed run)
 ├── communicate/              # model_<model_name>_<vars>_forest.png, model_<model_name>_summary.csv, model_comparison.png, ...
 └── models/<name><tag>/       # e.g. two_level_group_binomialbase — name+tag, no separator; start tags with _ if that bothers you
     ├── inference_data.nc     # ArviZ InferenceData (posterior, predictives)
