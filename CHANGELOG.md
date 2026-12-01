@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0 (2026-12-01)
+
+Changes made before releases were automated.
+
 - (2026-11-29) Model: Added an advisory memory preflight before every fit. It estimates the additional host RAM (and, on GPU, VRAM) the fit and its conversion to `InferenceData` will need from array shapes plus XLA's `memory_analysis()` of the model's gradient (one compilation of about a second; nothing is sampled), shows it next to the machine's current memory in the logs and pinned at the top of the statistics panel, and logs a warning if it exceeds what is available. Two figures are reported: a minimum estimate (the fit's own arrays) and a likely estimate, which adds a compile allowance measured on runs of the built-in models (about 0.5 GiB of host RAM; CPU fits only, GPU fits show the minimum with a note that peak RAM might be 2-3x higher). Custom models are estimated as well as built-in ones. The preflight is advisory only and will never stop a run. `psutil` is now a direct dependency. See `docs/platform.qmd`.
 - (2026-11-29) Bugfix: `binomial_estimands_table` crashed with `TypeError: _df_to_rich_table() takes 1 positional argument but 2 were given` whenever a live display was attached, i.e. every `hibayes-full` run that used it (including `examples/hibayes-usecases/usecase1`), because it passed `round_to` positionally to a keyword-only parameter. Added a regression test with a live display.
 - (2026-11-29) Bugfix: Re-running into an existing `--out` kept the previous run's `features.pkl`, `model.pkl`, `data.parquet` and related files next to the new `inference_data.nc`, so a loaded state paired one run's posterior with another run's features (#94). Incremental saves now only skip files that the same state object already wrote to that directory, or was loaded from; anything else is overwritten on the first save. Repeated frequent saves and `hibayes-comm --analysis-state X --out X` keep the speedup.
