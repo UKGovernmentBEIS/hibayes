@@ -1,4 +1,34 @@
+import argparse
+import logging
 import os
+from collections.abc import Callable
+
+from ..utils import file_logging
+
+logger = logging.getLogger(__name__)
+
+
+def run_cli(
+    parser: argparse.ArgumentParser, command: str, run_fn: Callable[..., None]
+) -> None:
+    """Run a CLI command: parse the arguments, then run `run_fn(args)` (in the
+    TUI unless --no-tui) with the invocation's log file open.
+
+    The log file is opened before anything else happens, and the platform is
+    set up before the pipeline (and with it JAX) is imported.
+    """
+    args = parser.parse_args()
+    # fail before any output (or log file) is created
+    if not os.path.isfile(args.config):
+        parser.error(f"config file not found: {args.config}")
+    with file_logging(args.out, command):
+        setup_platform(args.config)
+        if args.use_tui:
+            from ..ui.textual.app import run_with_tui
+
+            run_with_tui(run_fn, args)
+        else:
+            run_fn(args)
 
 
 def setup_platform(config_path=None, *, device_type=None):
@@ -51,3 +81,9 @@ def setup_platform(config_path=None, *, device_type=None):
         os.environ[
             "XLA_FLAGS"
         ] = f"{xla_flags} --xla_force_host_platform_device_count={cpu_count}"
+
+    logger.info(
+        f"Platform setup: device_type={resolved_device_type}, "
+        f"JAX_PLATFORMS={os.environ.get('JAX_PLATFORMS')}, "
+        f"XLA_FLAGS={os.environ['XLA_FLAGS'].strip()}"
+    )

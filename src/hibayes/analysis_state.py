@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
@@ -16,6 +17,11 @@ import arviz as az
 from .model import Model, ModelConfig
 from .platform import PlatformConfig
 from .utils import init_logger
+from .utils.logger import (
+    copy_session_log,
+    log_to_file,
+    stage_logs_requested,
+)
 
 if TYPE_CHECKING:
     from .process import Coords, Dims, Features
@@ -79,6 +85,9 @@ class ModelAnalysisState:
         )
         self._diagnostics: Dict[str, Any] = diagnostics or {}
         self._is_fitted: bool = is_fitted
+        # The log file of the run which fitted the model (see
+        # utils.logger.active_log_file), set by fit() and kept with the model.
+        self.log_file: str | None = None
         # Track what we last saved to detect changes for incremental saves
         self._saved_idata_signature: Optional[Dict[str, set]] = None
         # Directories this object has saved to or been loaded from. Incremental
@@ -311,7 +320,8 @@ class ModelAnalysisState:
               ├── diagnostics/
               │     ├── <figures>.png
               │     └── inference_data_<computed diagnostic statistics>.csv/.nc
-              ├── metadata.json
+              ├── metadata.json  (is_fitted, and log_file: the log of the
+              │     run which fitted the model, in that run's logs/)
               ├── model_config.json
               ├── features.pkl
               ├── coords.json
@@ -332,6 +342,7 @@ class ModelAnalysisState:
         _dump_json(
             {
                 "is_fitted": self.is_fitted,
+                "log_file": self.log_file,
             },
             path / "metadata.json",
         )
@@ -405,9 +416,11 @@ class ModelAnalysisState:
                     obj.to_netcdf(tmp)
                     tmp.replace(target)
 
+        wrote_inference_data = False
         if self.inference_data is not None:
             should_save_idata = not incremental or self._idata_has_changed()
             if should_save_idata:
+                wrote_inference_data = True
                 target = path / "inference_data.nc"
                 tmp = target.with_suffix(
                     ".tmp.nc"
@@ -418,6 +431,9 @@ class ModelAnalysisState:
                 self._saved_idata_signature = self._get_idata_signature()
 
         self._synced_dirs.add(_resolved(path))
+        # not for an incremental save which had nothing new to write
+        if wrote_inference_data or not incremental:
+            logger.info(f"Saved model {self.model_name} to {path}")
 
     @classmethod
     def load(cls, path: Path) -> "ModelAnalysisState":
@@ -488,6 +504,7 @@ class ModelAnalysisState:
             diagnostics=diagnostics,
             is_fitted=is_fitted,
         )
+        state.log_file = meta.get("log_file")
         state._synced_dirs.add(_resolved(path))
         return state
 
@@ -700,8 +717,10 @@ class AnalysisState:
         """Get logs for a specific stage."""
         return self._logs.get(stage, [])
 
-    def add_log(self, log_entry: str, stage: str) -> None:
-        """Add a log entry for a specific stage."""
+    def add_log(self, log_entry: str, stage: str, level: int = logging.INFO) -> None:
+        """Add a log entry for a specific stage (and to the persistent log file,
+        at the given logging level)."""
+        log_to_file(f"[{stage}] {log_entry}", level)
         if stage not in self._logs:
             self._logs[stage] = []
         self._logs[stage].append(log_entry)
@@ -787,10 +806,9 @@ class AnalysisState:
             <path>/
               ├── data.parquet
               ├── logs/
-              │     ├── logs_load.txt
-              │     ├── logs_process.txt
-              │     ├── logs_model.txt
-              │     └── logs_communicate.txt
+              │     ├── {timestamp}_{command}_{id}.log  (the run's log, see
+              │     │     utils.logger.file_logging)
+              │     └── logs_<stage>.txt  (only with HIBAYES_LOG_FORMAT=txt)
               ├── communicate/
               │     ├── <name>.png
               │     └── <name>.parquet
@@ -849,17 +867,6 @@ class AnalysisState:
             if not incremental or not dims_path.exists():
                 _dump_json(self.dims, dims_path)
 
-        # Save logs to logs/logs_<stage>.txt for each stage
-        if self._logs:
-            logs_dir = path / "logs"
-            _ensure_dir(logs_dir)
-            for stage_name, stage_logs in self._logs.items():
-                if stage_logs:
-                    log_filename = f"logs_{stage_name}.txt"
-                    with (logs_dir / log_filename).open("w", encoding="utf-8") as fp:
-                        for log_entry in stage_logs:
-                            fp.write(f"{log_entry}\n")
-
         # Save display stats
         if self._display_stats:
             _dump_json(self._display_stats, path / "display_stats.json")
@@ -896,6 +903,30 @@ class AnalysisState:
             model_state.save(model_dir, incremental=models_incremental)
 
         self._synced_dirs.add(_resolved(path))
+
+        # Last, and best effort: a logging problem must not lose the results.
+        # The persistent log file is written as the run goes (see
+        # utils.logger.file_logging); here it is only put next to the results.
+        logs_dir = path / "logs"
+        try:
+            if stage_logs_requested():
+                self._write_stage_logs(logs_dir)
+            else:
+                copy_session_log(logs_dir)
+        except OSError as e:
+            logger.warning(f"Could not save the logs to {logs_dir}: {e}")
+
+    def _write_stage_logs(self, logs_dir: Path) -> None:
+        """Write logs/logs_<stage>.txt for each stage (HIBAYES_LOG_FORMAT=txt)."""
+        stage_logs = {stage: logs for stage, logs in self._logs.items() if logs}
+        if not stage_logs:
+            return
+        _ensure_dir(logs_dir)
+        for stage_name, log_entries in stage_logs.items():
+            log_file = logs_dir / f"logs_{stage_name}.txt"
+            with log_file.open("w", encoding="utf-8") as fp:
+                for log_entry in log_entries:
+                    fp.write(f"{log_entry}\n")
 
     @classmethod
     def load(cls, path: Path) -> "AnalysisState":

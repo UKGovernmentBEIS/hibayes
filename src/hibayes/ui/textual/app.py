@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from typing import Any, Callable
@@ -10,6 +11,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 
+from ...utils.logger import log_failure, log_to_file
 from .widgets.footer import AppFooter
 from .widgets.header import AppHeader
 from .widgets.logs_panel import LogsPanel
@@ -58,7 +60,9 @@ class HiBayesApp(App):
     async def _run_pipeline(self) -> None:
         """Execute the pipeline function inside a worker thread."""
         try:
-            self._pipeline_fn(self._pipeline_args, display=self._pipeline_display)
+            # Textual does not re-raise worker errors from app.run(), so log here
+            with log_failure("Pipeline"):
+                self._pipeline_fn(self._pipeline_args, display=self._pipeline_display)
         except KeyboardInterrupt:
             pass
 
@@ -76,6 +80,7 @@ class HiBayesApp(App):
             # Second Ctrl+C — force exit immediately
             os._exit(0)
         self._quit_requested = True
+        log_to_file("Quit requested (Ctrl+C)", logging.WARNING)
 
         # Unblock any pending prompt so the worker thread can finish
         if self._pipeline_display is not None:

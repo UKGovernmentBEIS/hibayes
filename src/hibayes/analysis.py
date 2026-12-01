@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
@@ -17,7 +18,9 @@ from .platform import PlatformConfig
 from .process import ProcessConfig
 from .registry import registry_info
 from .ui import Display
+from .ui.logger import display_message
 from .utils import init_logger
+from .utils.logger import logged_stage
 
 logger = init_logger()
 
@@ -312,6 +315,7 @@ def _extract_df_stats(df: pd.DataFrame, display: Display) -> None:
     logger.info(f"DataFrame shape: {df.shape}")
 
 
+@logged_stage
 def load_data(
     config: DataLoaderConfig,
     display: Display,
@@ -349,6 +353,7 @@ def load_data(
     return analysis_state
 
 
+@logged_stage
 def process_data(
     config: ProcessConfig,
     display: Display,
@@ -390,6 +395,7 @@ def process_data(
     return analysis_state
 
 
+@logged_stage
 def model(
     analysis_state: AnalysisState,
     models_to_run_config: ModelsToRunConfig,
@@ -466,6 +472,11 @@ def model(
     return analysis_state
 
 
+def _outcome_level(outcome: str) -> int:
+    """The logging level for the result of a checker or communicator."""
+    return logging.WARNING if outcome in ("fail", "error") else logging.INFO
+
+
 def model_checks(
     model_analysis_state: ModelAnalysisState,
     checker_config: CheckerConfig,
@@ -487,8 +498,10 @@ def model_checks(
             model_analysis_state, outcome = checker(
                 model_analysis_state, display=display
             )
-            display.update_logs(
-                f"Checker {registry_info(checker).name} for model {model_analysis_state.model_name} returned: {outcome}"
+            display_message(
+                display,
+                f"Checker {registry_info(checker).name} for model {model_analysis_state.model_name} returned: {outcome}",
+                _outcome_level(outcome),
             )
             display.add_check(
                 registry_info(checker).name,
@@ -517,6 +530,7 @@ def _match_model_for_comm_key(key: str, model_names: list[str]) -> str | None:
     return None
 
 
+@logged_stage
 def communicate(
     analysis_state: AnalysisState,
     communicate_config: CommunicateConfig,
@@ -553,8 +567,10 @@ def communicate(
             )
 
             analysis_state, outcome = communicator(analysis_state, display=display)
-            display.update_logs(
-                f"Communicators {registry_info(communicator).name} returned: {outcome}"
+            display_message(
+                display,
+                f"Communicators {registry_info(communicator).name} returned: {outcome}",
+                _outcome_level(outcome),
             )
 
             # Find new items added by this communicator

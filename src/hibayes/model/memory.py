@@ -140,12 +140,11 @@ Logging
 The report and any warning go through the normal logger at INFO and WARNING.
 The on-screen report is short: machine memory, the minimum estimate and the
 likely estimate. The per-component breakdown, the dominant phase and the
-results held at the end are not logged to the screen; they are added to the
-display's saved logs, so they appear in ``logs/logs_model.txt``.
-In the pipeline they are captured with the model-stage logs and written to
-``logs/logs_model.txt`` only when the analysis state is saved after the model
-stage finishes, so a fit that crashes leaves the report on screen but not in
-that file.
+results held at the end are not logged to the screen; they are written to
+the run's log file (see ``hibayes.utils.logger.file_logging``) before the fit
+starts, so a fit that crashes leaves the whole report in that file. They are
+also added to the display's saved logs, which end up in
+``logs/logs_model.txt`` if ``HIBAYES_LOG_FORMAT=txt`` is set.
 """
 
 from __future__ import annotations
@@ -167,6 +166,7 @@ from numpyro.distributions.transforms import biject_to
 from numpyro.infer.util import potential_energy
 
 from ..utils import init_logger
+from ..utils.logger import log_to_file
 
 logger = init_logger()
 
@@ -965,13 +965,15 @@ def _warnings(estimate: MemoryEstimate, stats: MemoryStats) -> List[Tuple[str, s
 
 
 def _save_details(details: List[str], display: Any | None) -> None:
-    """Keep the component breakdown out of the on-screen log but in the logs
-    that are saved with the analysis state (the display's ``all_logs``)."""
+    """Keep the component breakdown out of the on-screen log but in the run's
+    log file and the display's saved logs (its ``all_logs``)."""
     saved = getattr(display, "all_logs", None)
     if not isinstance(saved, list):
         for line in details:
             logger.debug(line)
         return
+    for line in details:
+        log_to_file(line)
     now = datetime.datetime.now().strftime("%H:%M:%S")
     saved.extend(f"[{now}] {now} - INFO - {line}" for line in details)
 

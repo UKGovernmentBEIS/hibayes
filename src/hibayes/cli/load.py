@@ -1,7 +1,7 @@
 import argparse
 import pathlib
 
-from . import setup_platform
+from . import run_cli
 
 
 def run_load(args, display=None):
@@ -36,14 +36,7 @@ def main():
     )
     parser.set_defaults(use_tui=True)
 
-    args = parser.parse_args()
-    setup_platform(args.config)
-    if args.use_tui:
-        from ..ui.textual.app import run_with_tui
-
-        run_with_tui(run_load, args)
-    else:
-        run_load(args)
+    run_cli(parser, "load", run_load)
 
 
 if __name__ == "__main__":

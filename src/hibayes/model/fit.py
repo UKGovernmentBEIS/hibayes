@@ -6,6 +6,7 @@ import arviz as az
 import jax
 from numpyro.infer import HMC, MCMC, NUTS
 
+from ..utils.logger import active_log_file
 from .memory import report_fit_memory
 from .model_config import INIT_FUNCTION_MAP
 
@@ -96,3 +97,5 @@ def fit(
     )
     model_analysis_state.inference_data = idata
     model_analysis_state.is_fitted = True
+    # so the saved model says which run's log has its fit
+    model_analysis_state.log_file = active_log_file()
