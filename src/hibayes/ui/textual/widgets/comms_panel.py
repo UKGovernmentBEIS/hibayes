@@ -5,12 +5,12 @@ from __future__ import annotations
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.widgets import Static
 
+from .toggle import Toggle
+
 
 def _escape_markup(text: str) -> str:
     """Escape square brackets so Rich markup doesn't interpret them."""
     return text.replace("[", r"\[")
-
-from .toggle import Toggle
 
 
 _STATUS_ICONS = {
@@ -56,7 +56,9 @@ class CommDetailPanel(Vertical):
             if meta:
                 lines = []
                 for k, v in meta.items():
-                    lines.append(f"  [cyan]{_escape_markup(str(k))}[/]: {_escape_markup(str(v))}")
+                    lines.append(
+                        f"  [cyan]{_escape_markup(str(k))}[/]: {_escape_markup(str(v))}"
+                    )
                 self.mount(Static("\n".join(lines)))
             else:
                 self.mount(Static("[dim]No details available[/]"))
@@ -131,10 +133,10 @@ class CommEntry(Vertical):
             yield Toggle(id=f"toggle-comm-{uid}")
             yield Static(icon, classes="comm-icon")
             yield Static(self._name, classes="comm-name", markup=False)
-            yield Static(f"[bold]{_escape_markup(self._result)}[/]", classes="comm-result")
-        yield CommDetailPanel(
-            self._details, classes="hidden", id=f"comm-detail-{uid}"
-        )
+            yield Static(
+                f"[bold]{_escape_markup(self._result)}[/]", classes="comm-result"
+            )
+        yield CommDetailPanel(self._details, classes="hidden", id=f"comm-detail-{uid}")
 
     def on_toggle_toggled(self, event: Toggle.Toggled) -> None:
         detail = self.query_one(CommDetailPanel)

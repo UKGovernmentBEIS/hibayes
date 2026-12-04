@@ -28,13 +28,16 @@ This skill covers the **mechanics**: installation, pipeline, config, CLI, extens
 
 Python **≥ 3.12** required. `pip show hibayes` (or `python -c "from importlib.metadata import version; print(version('hibayes'))"` — the package has no `__version__` attribute) tells you whether it's already installed and where; check before installing anything.
 
-**Not on PyPI** — every install goes through the GitHub repo, so `pip install hibayes` fails and `uv add hibayes` won't resolve.
+**On PyPI** (since 1.0.1), so `pip install hibayes` and `uv add hibayes` work. Install from the GitHub repo only for unreleased changes or to work on hibayes itself.
 
 ```bash
 # In an existing uv project — add it as a dependency
-uv add "git+https://github.com/UKGovernmentBEIS/hibayes.git"
+uv add hibayes
 
-# Standalone, without cloning
+# Standalone
+uv pip install hibayes               # or: pip install hibayes
+
+# Latest unreleased code, without cloning
 uv pip install "git+https://github.com/UKGovernmentBEIS/hibayes.git"
 
 # From a clone (what you want if you'll read the source, run the bundled examples, or patch hibayes)
@@ -43,7 +46,7 @@ uv venv .venv && uv sync            # uv sync pins the locked dependency set
 uv pip install -e .                 # editable
 ```
 
-- **GPU:** `uv pip install "git+https://github.com/UKGovernmentBEIS/hibayes.git[gpu]"` (or `.[gpu]` from a clone) — pulls `numpyro[cuda]`. Verify with `python -c "import jax; print(jax.devices())"` — if that prints `CpuDevice`, JAX isn't seeing the GPU and `platform.device_type: gpu` will not help. MCMC on eval-sized data is usually fine on CPU; don't chase GPU unless fits are genuinely slow.
+- **GPU:** `uv pip install "hibayes[gpu]"` (or `.[gpu]` from a clone) — pulls `numpyro[cuda]`. Verify with `python -c "import jax; print(jax.devices())"` — if that prints `CpuDevice`, JAX isn't seeing the GPU and `platform.device_type: gpu` will not help. MCMC on eval-sized data is usually fine on CPU; don't chase GPU unless fits are genuinely slow.
 - **Dev extras:** `uv pip install -e ".[dev]"` then `uv run pre-commit install` (contributing to hibayes itself).
 - **Verify the install:** `hibayes-full --help` should list `--config`, `--out`, `--no-tui`. If the console scripts aren't found but the import works, the venv isn't active — prefix commands with `uv run`.
 - **In a uv-managed project, always `uv run hibayes-*`** rather than the bare command; the bundled examples and `dvc.yaml` stages assume it.
@@ -332,7 +335,7 @@ Everything lands in the `--out` dir:
 ├── data.parquet              # raw extracted rows
 ├── processed_data.parquet
 ├── features.pkl / coords.json / dims.json
-├── logs/                     # per-stage logs
+├── logs/                     # one <timestamp>_<command>_<id>.log per run, written live (survives crashes; has the traceback of a failed run)
 ├── communicate/              # model_<model_name>_<vars>_forest.png, model_<model_name>_summary.csv, model_comparison.png, ...
 └── models/<name><tag>/       # e.g. two_level_group_binomialbase — name+tag, no separator; start tags with _ if that bothers you
     ├── inference_data.nc     # ArviZ InferenceData (posterior, predictives)

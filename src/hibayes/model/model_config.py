@@ -63,7 +63,9 @@ class FitConfig:
     progress_bar: bool = True
     target_accept: float = 0.95
     max_tree_depth: int = 10
-    init_strategy: str = "median"  # initialization strategy for NUTS, one of: median, mean, uniform
+    init_strategy: str = (
+        "median"  # initialization strategy for NUTS, one of: median, mean, uniform
+    )
 
     def merged(self, **updates: Any) -> "FitConfig":
         """Return a *new* FitConfig with updates applied."""
@@ -74,9 +76,9 @@ class FitConfig:
 class ModelConfig:
     fit: FitConfig = field(default_factory=FitConfig)
 
-    main_effect_params: Optional[List[str]] = (
-        None  # a list of the main effect parameters in the model which you would like to plot. If None then all parameters are treated as main.
-    )
+    main_effect_params: Optional[
+        List[str]
+    ] = None  # a list of the main effect parameters in the model which you would like to plot. If None then all parameters are treated as main.
     tag: Optional[str] = None  # a tag for the model config - e.g. version 1
     link_function: Callable[[np.ndarray], np.ndarray] = field(
         default=logit_to_prob  # link function for the model
@@ -84,6 +86,14 @@ class ModelConfig:
     extra_kwargs: Dict[str, Any] = field(
         default_factory=dict
     )  # to allow for high degrees of customisation in the creation of new @model functions the user can provide additional kwargs that will be passed to the model builder.
+
+    def __post_init__(self) -> None:
+        if self.tag is not None and any(sep in str(self.tag) for sep in ("/", "\\")):
+            raise ValueError(
+                f"Model tag {self.tag!r} must not contain '/' or '\\'; it is used "
+                "as part of the model's directory name when the analysis state "
+                "is saved."
+            )
 
     def get_plot_params(self) -> List[str] | None:
         """Get a list of parameters to plot based on the configuration."""

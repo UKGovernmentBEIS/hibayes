@@ -26,6 +26,18 @@ def _display_can_prompt(display) -> bool:
     return True
 
 
+def _subsample_draw_indices(rng_key, total: int, num_samples: int | None):
+    """Indices of a random subset of `num_samples` out of `total` flattened draws.
+
+    Returns None when every draw should be used. Indices are unique and sorted,
+    so the same joint draws can be taken from every parameter.
+    """
+    if num_samples is None or num_samples >= total:
+        return None
+    idx = jax.random.choice(rng_key, total, (num_samples,), replace=False)
+    return np.sort(np.asarray(idx))
+
+
 @checker(when="before")
 def prior_predictive_check(
     num_samples: int = 1000,
@@ -302,13 +314,36 @@ def r_hat(threshold: float = 1.01):
 
     def check(state: ModelAnalysisState, display: ModellingDisplay = None):
         summary = state.get_summary()
-        da = summary.r_hat.values
+        r_hats = summary.r_hat
+        da = r_hats.values
         state.add_diagnostic("r_hat", da)
 
-        if np.all(da < threshold):
+        # ArviZ reports NaN R-hat for a parameter that is exactly constant in
+        # every draw (e.g. a dummy-coded reference level fixed at 0). Such a
+        # parameter carries no convergence information, so leave it out. A NaN
+        # on a parameter that does vary still counts as a failure. Constancy
+        # is decided from unrounded draws: the cached summary is rounded, so
+        # its sd cannot tell zero spread from a very small one.
+        nan_params = r_hats.index[r_hats.isna()]
+        if len(nan_params):
+            spread = az.summary(
+                state.inference_data,
+                stat_funcs={"range": np.ptp},
+                extend=False,
+                round_to="none",
+            )["range"]
+            constant = [p for p in nan_params if spread.get(p) == 0]
+            if constant:
+                if display:
+                    display.logger.info(
+                        f"R-hat check skipping constant parameters: {constant}"
+                    )
+                r_hats = r_hats.drop(constant)
+
+        if np.all(r_hats.values < threshold):
             return state, "pass"
         if display:
-            display.logger.info(f"High R-hat values: {da}")
+            display.logger.info(f"High R-hat values: {r_hats.values}")
         return state, "fail"
 
     return check
@@ -524,7 +559,10 @@ def posterior_predictive_plot(
     Posterior-predictive check.
 
     Args:
-        num_samples: Number of posterior predictive samples to generate
+        num_samples: Number of posterior draws to generate predictions from. A
+            random subset of the draws from all chains is used, reproducible
+            from the fit seed. If None, or at least the number of draws
+            available, every draw is used.
         kind: Type of plot ('kde', 'hist')
         figsize: Figure size
         plot_proportion: If True, plot proportion of successes not counts
@@ -538,12 +576,24 @@ def posterior_predictive_plot(
     if predictive_kwargs is None:
         predictive_kwargs = {}
 
-    def _posterior_samples_as_dict(idata: az.InferenceData):
-        """Convert `idata.posterior` into the dict format numpyro Predictive expects."""
+    if num_samples is not None and num_samples < 1:
+        raise ValueError(f"num_samples must be at least 1, got {num_samples}.")
+
+    def _posterior_samples_as_dict(idata: az.InferenceData, rng_key):
+        """Convert `idata.posterior` into the dict format numpyro Predictive expects.
+
+        Predictive draws once per posterior sample it is given and ignores its
+        own `num_samples`, so the subset of draws is selected here.
+        """
+        sizes = idata.posterior.sizes
+        idx = _subsample_draw_indices(
+            rng_key, sizes["chain"] * sizes["draw"], num_samples
+        )
         dct = {}
         for v in idata.posterior.data_vars:
             arr = idata.posterior[v].values  # (chain, draw, ...)
-            dct[v] = arr.reshape(-1, *arr.shape[2:])
+            arr = arr.reshape(-1, *arr.shape[2:])
+            dct[v] = arr if idx is None else arr[idx]
         return dct
 
     def check(
@@ -551,15 +601,17 @@ def posterior_predictive_plot(
     ) -> Tuple[ModelAnalysisState, CheckerResult]:
         if not state.inference_data.get("posterior_predictive"):
             rng_key = jax.random.PRNGKey(state.model_config.fit.seed + 1)
+            select_key, predict_key = jax.random.split(rng_key)
             predictive = Predictive(
                 state.model,
-                posterior_samples=_posterior_samples_as_dict(state.inference_data),
-                num_samples=num_samples,
+                posterior_samples=_posterior_samples_as_dict(
+                    state.inference_data, select_key
+                ),
                 parallel=False,  # vectorised in mcmc actually samples sequentially as each sample is dependent on the previous one. In Predictive, this is not the case. This can introduce significnat memory requirements. Disabling now to avoid OOM errors.
                 **predictive_kwargs,
             )
             pp_samples = predictive(
-                rng_key, state.prior_features
+                predict_key, state.prior_features
             )  # all features but none of the observables!
 
             # Store as a proper InferenceData group
@@ -645,7 +697,11 @@ def posterior_predictive_plot(
                 verdict = "NA"
         else:  # hist
             # Combine plot_kwargs with hist defaults for posterior
-            sims = np.asarray(pp_samples["obs"]).ravel()
+            # Read from the stored group: pp_samples only exists when this call
+            # generated the predictions.
+            sims = np.asarray(
+                state.inference_data.posterior_predictive["obs"].values
+            ).ravel()
             obs = np.asarray(state.features["obs"]).ravel()
             post_hist_kwargs = {"bins": 30, "alpha": 0.7, "label": "posterior-pred"}
             post_hist_kwargs.update(plot_kwargs)

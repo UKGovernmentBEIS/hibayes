@@ -1,7 +1,7 @@
 import argparse
 import pathlib
 
-from . import setup_platform
+from . import run_cli
 
 
 def run_full(args, display=None):
@@ -76,7 +76,7 @@ def main():
         "--no-frequent-save",
         dest="frequent_save",
         action="store_false",
-        help="If set, disables saving after each model fit and communicator run. By default, frequent saves are enabled."
+        help="If set, disables saving after each model fit and communicator run. By default, frequent saves are enabled.",
     )
     parser.set_defaults(frequent_save=True)
 
@@ -88,10 +88,4 @@ def main():
     )
     parser.set_defaults(use_tui=True)
 
-    args = parser.parse_args()
-    setup_platform(args.config)
-    if args.use_tui:
-        from ..ui.textual.app import run_with_tui
-        run_with_tui(run_full, args)
-    else:
-        run_full(args)
+    run_cli(parser, "full", run_full)

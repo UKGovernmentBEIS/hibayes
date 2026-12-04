@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -1704,7 +1704,7 @@ wheels = [
 
 [[package]]
 name = "hibayes"
-version = "1.0.0"
+version = "1.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "arviz" },
@@ -1718,7 +1718,9 @@ dependencies = [
     { name = "matplotlib" },
     { name = "numpyro" },
     { name = "pandas" },
+    { name = "platformdirs" },
     { name = "plotext" },
+    { name = "psutil" },
     { name = "pyarrow" },
     { name = "pytz" },
     { name = "rich" },
@@ -1763,9 +1765,11 @@ requires-dist = [
     { name = "numpyro", specifier = ">=0.18.0" },
     { name = "numpyro", extras = ["cuda"], marker = "extra == 'gpu'" },
     { name = "pandas", specifier = ">=2.2.3" },
+    { name = "platformdirs", specifier = ">=4.0.0" },
     { name = "plotext", specifier = ">=5.3.2" },
     { name = "plotly", marker = "extra == 'docs'", specifier = ">=5.17.0" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.2.0" },
+    { name = "psutil", specifier = ">=5.9.0" },
     { name = "pyarrow", specifier = ">=20.0.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },

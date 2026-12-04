@@ -97,12 +97,14 @@ class TestPlatformConfigValidation:
 
     def test_valid_keys_accepted(self):
         """Test that valid keys are accepted without error."""
-        config = PlatformConfig.from_dict({
-            "device_type": "cpu",
-            "num_devices": 4,
-            "gpu_memory_fraction": 0.8,
-            "chain_method": "sequential",
-        })
+        config = PlatformConfig.from_dict(
+            {
+                "device_type": "cpu",
+                "num_devices": 4,
+                "gpu_memory_fraction": 0.8,
+                "chain_method": "sequential",
+            }
+        )
         assert config is not None
         assert config.device_type == "cpu"
         assert config.num_devices == 4

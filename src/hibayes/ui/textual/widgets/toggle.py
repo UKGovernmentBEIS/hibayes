@@ -24,7 +24,7 @@ class Toggle(Static):
     }
     """
 
-    on_symbol: str = "\u25bc"   # ▼
+    on_symbol: str = "\u25bc"  # ▼
     off_symbol: str = "\u25b6"  # ▶
 
     def __init__(

@@ -157,7 +157,7 @@ def binomial_estimands_table(
             )
             produced_table = True
             if display is not None and getattr(display, "is_live", False):
-                display.update_body_content(_df_to_rich_table(table, 4))
+                display.update_body_content(_df_to_rich_table(table, round_to=4))
         return state, "pass" if produced_table else "NA"
 
     return communicate

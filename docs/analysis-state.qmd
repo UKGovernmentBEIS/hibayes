@@ -44,7 +44,7 @@ best = state.get_best_model(with_respect_to="elpd_waic")
 state.add_plot(fig, "posterior_forest")
 state.add_table(df, "model_comparison")
 
-# Add logs for a specific stage
+# Add logs for a specific stage (also written to the run's log file, see Logs below)
 state.add_log("Processed 1000 rows", stage="process")
 ```
 
@@ -114,6 +114,8 @@ When frequent saves are enabled, hibayes uses **incremental saving** to avoid re
 - `model.pkl` for each model (model function doesn't change)
 - `inference_data.nc` if the posterior samples haven't changed
 
+A file is only skipped when the same state object already wrote it to that directory, or was loaded from it (as in `hibayes-comm --analysis-state X --out X`). Files left in `--out` by an earlier run are always overwritten on the first save, so re-running into an existing output directory never mixes one run's posterior with another run's features or data.
+
 Files that may change are always saved:
 
 - `diagnostics.json` (checkers add new diagnostics)
@@ -138,9 +140,8 @@ results/
 ├── coords.json
 ├── dims.json
 ├── logs/
-│   ├── logs_load.txt
-│   ├── logs_process.txt
-│   └── logs_model.txt
+│   ├── 2026-11-30T12-00-00_full_a8f023de.log
+│   └── 2026-11-30T14-00-00_model_b7f012ac.log
 ├── communicate/
 │   ├── forest_plot.png
 │   └── summary_table.csv
@@ -151,6 +152,48 @@ results/
         ├── inference_data.nc
         └── diagnostics.json
 ```
+
+#### Logs
+
+Similar to logging for Inspect, every HiBayES run outputs a single log file, `{timestamp}_{command}_{id}.log`. Logs are written to disk as each record is emitted, so logs survive crashes or OOM errors even if the analysis state was never saved:
+
+```
+2026-11-30 12:00:01 - INFO - hibayes.cli - Platform setup: device_type=cpu, JAX_PLATFORMS=cpu, ...
+2026-11-30 12:00:03 - INFO - hibayes - Configuring CPU platform
+2026-11-30 12:00:05 - INFO - root - HiBayES - Loading Data
+```
+
+Log storage location depends on how HiBayES is run:
+
+- **CLI commands** write it to `logs/` under `--out`.
+- **Programmatic runs** (`load_data`, `process_data`, `model`, `communicate`) do not know the output directory up front, so the first of these calls (or the first display message or `state.add_log()`) opens a log named `..._session_...` in a per-user directory (e.g. `~/.local/share/hibayes/logs/` on Linux), where the 10 most recently written are kept. It stays open until the process exits, and `state.save(path)` copies it to `path/logs/`.
+- To choose the location yourself, wrap the run in the context manager used by the CLI:
+
+```python
+from hibayes.utils import file_logging
+
+with file_logging("results", "my-analysis") as log_file:
+    ...  # load_data / process_data / model / communicate
+```
+
+`state.add_log()` writes its entry to the log as well as to `state.logs`, and takes an optional logging `level` (default `logging.INFO`). Entries assigned directly to the `state.logs` dict are kept in memory only. `save()` does not add anything to the log.
+
+Each model folder records which log has its fit: `models/<name>/metadata.json` has a `log_file` field with the name of that log (or its full path if `HIBAYES_PY_LOGGER_FILE` put it elsewhere). The log is in `logs/` of the output directory of the run that fitted the model, which is a different folder from this one if a later stage such as `hibayes-comm` wrote to its own `--out`. The field is set when the model is fitted and kept through later stages, so after re-running into the same output directory it points to the run that produced the fit currently there; it is `null` for a model that was fitted with no log file open. The log itself has a `Saved model <name> to <path>` line each time a model's files are written.
+
+Following [Inspect's conventions](https://inspect.aisi.org.uk/log-viewer.html#python-logging), these environment variables configure logging:
+
+| Environment variable | Behaviour |
+|---|---|
+| `HIBAYES_PY_LOGGER_FILE` | Write to this file instead of the generated path. Nothing is then written to `logs/` in the output directory. |
+| `HIBAYES_PY_LOGGER_LEVEL` | Level of the log file (default `info`), independent of the display. It applies to everything in the file: only records and display messages at or above it are written. |
+| `HIBAYES_LOG_DIR` | Directory for the logs of programmatic runs, instead of the per-user directory |
+| `HIBAYES_LOG_FORMAT` | `log` (default), or `txt` for the older per-stage files (if set to `txt`, `HIBAYES_PY_LOGGER_FILE` is ignored and no `.log` file is written; note that txt files are only written on save and do not survive a crash). |
+
+::: {.callout-note}
+In custom components, log with `logging.getLogger(__name__)`: the records show up in the display and in the log file; use `HIBAYES_PY_LOGGER_LEVEL=debug` to get debug records into the file.
+
+The log file's handler sits on the root logger (as Inspect's does), so `logging.basicConfig()` does nothing once the log file is open: under the CLI, or after the first pipeline call, display message or `state.add_log()` in a script or notebook. Call `basicConfig()` before that, or add your handler directly with `logging.getLogger().addHandler(...)`. Avoid `basicConfig(force=True)`, which removes the log file's handler.
+:::
 
 ## ModelAnalysisState
 

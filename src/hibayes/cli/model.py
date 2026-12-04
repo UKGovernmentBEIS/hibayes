@@ -1,7 +1,7 @@
 import argparse
 import pathlib
 
-from . import setup_platform
+from . import run_cli
 
 
 def run_model(args, display=None):
@@ -36,9 +36,9 @@ def run_model(args, display=None):
         platform_config=config.platform,
         display=display,
         out=out,
-        frequent_save=args.frequent_save
+        frequent_save=args.frequent_save,
     )
-    # Final save - use incremental if files already exist (from frequent saves or previous run)
+    # Final save - incremental only skips files this state already saved to (or loaded from) out
     incremental = (out / "data.parquet").exists()
     analysis_state.save(path=out, incremental=incremental)
 
@@ -66,7 +66,7 @@ def main():
         "--no-frequent-save",
         dest="frequent_save",
         action="store_false",
-        help="If set, disables saving after each model fit. By default, frequent saves are enabled."
+        help="If set, disables saving after each model fit. By default, frequent saves are enabled.",
     )
     parser.set_defaults(frequent_save=True)
 
@@ -78,13 +78,7 @@ def main():
     )
     parser.set_defaults(use_tui=True)
 
-    args = parser.parse_args()
-    setup_platform(args.config)
-    if args.use_tui:
-        from ..ui.textual.app import run_with_tui
-        run_with_tui(run_model, args)
-    else:
-        run_model(args)
+    run_cli(parser, "model", run_model)
 
 
 if __name__ == "__main__":

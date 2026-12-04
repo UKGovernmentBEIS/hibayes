@@ -31,6 +31,7 @@ def _validate_config_keys(
             f"Allowed keys are: {sorted(allowed_keys)}"
         )
 
+
 ChainMethod = Literal["parallel", "sequential", "vectorized"]
 
 
@@ -108,7 +109,13 @@ class PlatformConfig:
             return cls()
 
         # Validate config keys
-        allowed_keys = {"device_type", "num_devices", "gpu_memory_fraction", "chain_method", "mem_on_demand"}
+        allowed_keys = {
+            "device_type",
+            "num_devices",
+            "gpu_memory_fraction",
+            "chain_method",
+            "mem_on_demand",
+        }
         _validate_config_keys(config, allowed_keys, "PlatformConfig")
 
         return cls(

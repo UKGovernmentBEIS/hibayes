@@ -30,8 +30,6 @@ def summary_table(
         state: AnalysisState,
         display: Display | None = None,
     ) -> Tuple[AnalysisState, CommunicateResult]:
-        nonlocal vars
-
         # Assemble the list of model analyses that will be processed.
         models_to_run = resolve_models_to_run(state, best_model, display)
 
@@ -40,14 +38,17 @@ def summary_table(
                 # Skip unfitted models silently – you may prefer to raise instead.
                 continue
 
-            if vars is None:
-                vars = model_analysis.model_config.get_plot_params()
-                if vars is None:
+            # Resolve the default per model so one model's variables never
+            # filter another model's table.
+            model_vars = vars
+            if model_vars is None:
+                model_vars = model_analysis.model_config.get_plot_params()
+                if model_vars is None:
                     # Get all variables from the inference data (like trace_plot does)
-                    vars = list(model_analysis.inference_data.posterior.data_vars)
+                    model_vars = list(model_analysis.inference_data.posterior.data_vars)
 
             summary_df = model_analysis.get_summary(
-                var_names=vars,
+                var_names=model_vars,
                 round_to=round_to,
             )
 

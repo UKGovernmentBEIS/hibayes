@@ -23,6 +23,12 @@ def sample_data() -> pd.DataFrame:
     )
 
 
+@pytest.fixture(autouse=True)
+def txt_logs(monkeypatch):
+    """Ask for the per-stage logs_<stage>.txt files, which are opt-in."""
+    monkeypatch.setenv("HIBAYES_LOG_FORMAT", "txt")
+
+
 class TestAnalysisStateLogs:
     """Tests for AnalysisState logs functionality."""
 

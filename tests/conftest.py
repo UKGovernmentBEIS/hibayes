@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -7,6 +8,26 @@ import pytest
 
 from hibayes.analysis_state import AnalysisState
 from hibayes.ui import ModellingDisplay
+from hibayes.utils.logger import close_session_log
+
+
+@pytest.fixture(autouse=True)
+def isolated_logging(tmp_path_factory, monkeypatch):
+    """Keep persistent logs out of the user's log directory and restore the
+    logging configuration after each test."""
+    for name in (
+        "HIBAYES_PY_LOGGER_FILE",
+        "HIBAYES_PY_LOGGER_LEVEL",
+        "HIBAYES_LOG_FORMAT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HIBAYES_LOG_DIR", str(tmp_path_factory.mktemp("logs")))
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    yield
+    close_session_log()
+    root.handlers[:] = handlers
+    root.setLevel(level)
 
 
 @pytest.fixture

@@ -46,7 +46,11 @@ class DataLoaderConfig:
             )
 
         # Validate at least one data source is provided
-        if not self.files_to_process and not self.extracted_data and not self.cache_path:
+        if (
+            not self.files_to_process
+            and not self.extracted_data
+            and not self.cache_path
+        ):
             logger.warning(
                 "No data source specified. Provide 'files_to_process' for eval logs, "
                 "'extracted_data' for pre-extracted files, or 'cache_path' for cached data."

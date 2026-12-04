@@ -6,6 +6,8 @@ import arviz as az
 import jax
 from numpyro.infer import HMC, MCMC, NUTS
 
+from ..utils.logger import active_log_file
+from .memory import report_fit_memory
 from .model_config import INIT_FUNCTION_MAP
 
 if TYPE_CHECKING:
@@ -46,6 +48,8 @@ def fit(
     )
 
     rng_key = jax.random.PRNGKey(cfg.seed)
+    model_args = (model_analysis_state.features,)
+    extra_fields = ("potential_energy", "energy")
 
     if display:
         display.update_stat("Statistical Models", model_analysis_state.model_name)
@@ -58,12 +62,11 @@ def fit(
             num_chains=cfg.chains,
         )
 
+    # Advisory only: reports estimated memory and warns, never stops the fit.
+    report_fit_memory(mcmc, model_args, extra_fields, display=display)
+
     try:
-        mcmc.run(
-            rng_key,
-            model_analysis_state.features,
-            extra_fields=("potential_energy", "energy"),
-        )
+        mcmc.run(rng_key, *model_args, extra_fields=extra_fields)
         if display:
             display.update_stat("Status", "Completed")
     except KeyboardInterrupt:  # pragma: no cover
@@ -94,3 +97,5 @@ def fit(
     )
     model_analysis_state.inference_data = idata
     model_analysis_state.is_fitted = True
+    # so the saved model says which run's log has its fit
+    model_analysis_state.log_file = active_log_file()

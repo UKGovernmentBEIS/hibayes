@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import Optional
 
@@ -6,6 +7,7 @@ import numpyro
 
 from ..platform import PlatformConfig
 from ..ui import ModellingDisplay
+from ..ui.logger import display_message
 
 
 def _configure_gpu_memory(
@@ -28,11 +30,13 @@ def _configure_gpu_memory(
         #  Optionally set memory allocation on demand
         if platform_config.mem_on_demand:
             os.environ["XLA_PYTHON_CLIENT_ALLOCATOR"] = "platform"
-            display.update_logs(
-                "Set GPU to allocate memory on demand"
-            )
+            display.update_logs("Set GPU to allocate memory on demand")
     except Exception as e:
-        display.update_logs(f"Warning: Failed to configure GPU memory: {str(e)}")
+        display_message(
+            display,
+            f"Failed to configure GPU memory: {e}",
+            logging.WARNING,
+        )
 
 
 def configure_computation_platform(
@@ -87,20 +91,24 @@ def configure_computation_platform(
             # installed and setup_platform() was not called before importing hibayes)
             default_backend = jax.default_backend()
             if default_backend != "cpu":
-                display.update_logs(
-                    f"WARNING: CPU mode requested but JAX default backend is "
+                display_message(
+                    display,
+                    f"CPU mode requested but JAX default backend is "
                     f"'{default_backend}'. Parallel chains will run sequentially. "
                     f"If using the CLI, this should not happen — please report a bug. "
                     f"For programmatic use, call setup_platform() before importing "
                     f"hibayes:\n"
                     f"    from hibayes.cli import setup_platform\n"
                     f"    setup_platform('config.yaml')  "
-                    f"# or: setup_platform(device_type='cpu')"
+                    f"# or: setup_platform(device_type='cpu')",
+                    logging.WARNING,
                 )
 
     except Exception as e:
-        display.update_logs(
-            f"Failed to configure {platform_config.device_type.upper()}: {str(e)}"
+        display_message(
+            display,
+            f"Failed to configure {platform_config.device_type.upper()}: {e}",
+            logging.WARNING,
         )
 
         # Fallback to CPU

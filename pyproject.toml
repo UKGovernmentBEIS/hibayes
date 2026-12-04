@@ -4,10 +4,19 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hibayes"
-version = "1.0.0"
+version = "1.0.1"
 description = "Hierarchical Bayesian modelling for AI evaluation statistics"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "UK AI Security Institute" }]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "matplotlib>=3.10.1",
     "pandas>=2.2.3",
@@ -26,7 +35,14 @@ dependencies = [
     "dill>=0.4.0",
     "krippendorff>=0.8.1",
     "pytz>=2024.1",
+    "psutil>=5.9.0",
+    "platformdirs>=4.0.0",
 ]
+
+[project.urls]
+Documentation = "https://ukgovernmentbeis.github.io/hibayes/"
+Repository = "https://github.com/UKGovernmentBEIS/hibayes"
+Changelog = "https://github.com/UKGovernmentBEIS/hibayes/blob/main/CHANGELOG.md"
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -34,8 +50,9 @@ allow-direct-references = true
 [tool.hatch.build.targets.wheel]
 packages = ["src/hibayes"]
 
-[tool.hatch.build]
-packages = ["src/hibayes"]
+# Keep docs, examples and tests (tens of MB) out of the source distribution.
+[tool.hatch.build.targets.sdist]
+only-include = ["src/hibayes", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0.0", "pytest-cov>=4.0.0", "pytest-mock>=3.10.0", "pre-commit>=4.2.0"]
@@ -51,6 +68,11 @@ docs = [
     "bokeh>=3.2.0",
     "kaleido>=0.2.1"
 ]
+
+[tool.pytest.ini_options]
+# Import the package from this checkout's src/, even when the active venv has an
+# editable install pointing at a different checkout (e.g. a git worktree).
+pythonpath = ["src"]
 
 [project.scripts]
 hibayes-load = "hibayes.cli.load:main"

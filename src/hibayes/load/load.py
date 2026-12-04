@@ -82,10 +82,8 @@ def _apply_extractors(
     for log_path in log_paths:
         try:
             eval_log = read_eval_log(log_path)
-        except Exception as e:
-            logger.error(
-                f"Error reading log {log_path}:\n{traceback.format_exc()}"
-            )
+        except Exception:
+            logger.error(f"Error reading log {log_path}:\n{traceback.format_exc()}")
             if display:
                 display.update_stat(
                     "Errors encountered",
@@ -106,7 +104,7 @@ def _apply_extractors(
             for extractor in extractors:
                 try:
                     extracted.update(extractor(sample, eval_log))
-                except Exception as e:
+                except Exception:
                     extractor_name = getattr(extractor, "__name__", "unknown_extractor")
                     logger.error(
                         f"Error processing sample {row['id']} with {extractor_name}:\n"
@@ -194,9 +192,7 @@ def get_sample_df(
         if display:
             display.update_task("Loading samples", advance=len(processed_files))
             display.update_stat("Samples found", len(base_df))
-            display.update_stat(
-                "AI Models detected", set(base_df["model"].unique())
-            )
+            display.update_stat("AI Models detected", set(base_df["model"].unique()))
             display.update_stat("Logs found", len(base_df["log"].unique()))
 
         # Phase 2: Apply cutoff filter if configured
