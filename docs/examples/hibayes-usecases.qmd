@@ -37,12 +37,10 @@ data_loader:
       - ../data/gpt-4o
 
   extractors:
+    path: ../files/custom_extractor.py
     enabled:
-      - base
-    custom:
-      path: ../files/custom_extractor.py
-      classes:
-        - Domains
+      - base_extractor  # Built-in functional extractor
+      - domains_extractor  # Custom functional extractor from the path above
 ```
 
 ### Custom Extractor
@@ -50,6 +48,8 @@ data_loader:
 The domain extractor maps tasks to categories:
 
 ```python
+from typing import Any, Dict
+
 from inspect_ai.log import EvalLog, EvalSample
 
 from hibayes.load import Extractor, extractor
@@ -197,12 +197,10 @@ data_loader:
     files_to_process:
       - ../data/
   extractors:
+    path: ../files/custom_extractor.py
     enabled:
-      - base
-    custom:
-      path: ../files/custom_extractor.py
-      classes:
-        - Domains
+      - base_extractor  # Built-in functional extractor
+      - domains_extractor  # Custom functional extractor from the path above
 ```
 
 ### Processing Pipeline
@@ -212,7 +210,7 @@ Maps columns to three hierarchical levels:
 ```yaml
 data_process:
   processors:
-    - map_columns: {column_mapping: model: group, domain: subgroup, sub_domain: subsubgroup}
+    - map_columns: {column_mapping: {model: group, domain: subgroup, sub_domain: subsubgroup}}
     - groupby: {groupby_columns: [group, subgroup, subsubgroup]}
     - extract_features: {continuous_features: [n_total], categorical_features: [group, subgroup, subsubgroup]}
     - extract_observed_feature: {feature_name: n_correct}

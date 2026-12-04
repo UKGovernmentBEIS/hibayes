@@ -62,10 +62,9 @@ class DataLoaderConfig:
         extractors:
           path: my_custom_extractors.py
           enabled:
-            - base
-            - domain
-            - tools
-            - custom_extractor
+            - base_extractor
+            - tools_extractor
+            - my_custom_extractor
         ```
         """
         with open(yaml_path) as f:
