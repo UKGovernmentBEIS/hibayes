@@ -97,21 +97,20 @@ The modelling stage fits Bayesian models to the processed data. Lets load the co
 ```yaml
 path: path_to_custom_model.py # <1>
 models:
-- name: ordered_logistic_model # <2>
-- name: ordered_logistic_model # <3>
+  - name: ordered_logistic_model # <2>
+  - name: ordered_logistic_model # <3>
     config:
-    tag: give_this_model_a_unique_name
-    main_effects: ["grader", "LLM"]
-    interactions: [["grader", "LLM"]]
-    num_classes: 11  # for 0-10 scale
-    effect_coding_for_main_effects: true
-    fit:
+      tag: give_this_model_a_unique_name
+      main_effects: ["grader", "LLM"]
+      interactions: [["grader", "LLM"]]
+      num_classes: 11  # for 0-10 scale
+      effect_coding_for_main_effects: true
+      fit:
         samples: 2000
         chains: 4
-- name: custom_model # <4>
+  - name: custom_model # <4>
     config:
-    tag: how_about_this
-
+      tag: how_about_this
 ```
 1. **Path to where your custom models are defined** Here provide the path to where you have defined your custom models. Learn more in our [models documentation](models.qmd).
 2. **Name a model** you can provide the string for the name of the model you would like to fit. Here is a model in the hibayes default library (no path required for this model).
@@ -173,21 +172,21 @@ data_process:
     - extract_features
 
 model:
-    path: path_to_custom_model.py
-    models:
+  path: path_to_custom_model.py
+  models:
     - name: ordered_logistic_model
     - name: ordered_logistic_model
-        config:
+      config:
         tag: give_this_model_a_unique_name
         main_effects: ["grader", "LLM"]
         interactions: [["grader", "LLM"]]
         num_classes: 11  # for 0-10 scale
         effect_coding_for_main_effects: true
         fit:
-            samples: 2000
-            chains: 4
+          samples: 2000
+          chains: 4
     - name: custom_model
-        config:
+      config:
         tag: how_about_this
 check:
   checkers:
