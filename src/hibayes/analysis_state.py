@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Tuple,
+)
 
 import dill as pickle  # type: ignore # dill is used to pickle numpyro models as created dynamically
 import matplotlib.pyplot as plt
@@ -13,6 +23,16 @@ from arviz import InferenceData
 from xarray import DataArray, Dataset, open_dataset
 
 import arviz as az
+
+try:  # xarray internals, used only to recognise untransformed lazy variables
+    from xarray.backends.common import BackendArray
+    from xarray.core.indexing import (
+        CopyOnWriteArray,
+        LazilyIndexedArray,
+        MemoryCachedArray,
+    )
+except ImportError:  # pragma: no cover - every lazy variable is then loaded
+    BackendArray = CopyOnWriteArray = LazilyIndexedArray = MemoryCachedArray = None  # type: ignore[assignment,misc]
 
 from .model import Model, ModelConfig
 from .platform import PlatformConfig
@@ -44,6 +64,114 @@ def _dump_json(obj: Dict[str, Any], fname: Path) -> None:
 def _load_json(fname: Path) -> Dict[str, Any]:
     with fname.open("r", encoding="utf-8") as fp:
         return json.load(fp)
+
+
+def _reads_file_unchanged(var: Any) -> bool:
+    """True only if ``var`` is provably a plain, untransformed lazy read of a file.
+
+    A variable opened from a netCDF file holds a chain of xarray wrappers ending
+    in the backend array. It is "unchanged" when every lazy index in that chain
+    selects everything. Anything unrecognised returns False, which only costs
+    loading the variable. These are xarray internals: see `_load_transformed_lazy`.
+    """
+    if BackendArray is None:
+        return False
+    try:
+        data = var._data
+        for _ in range(32):
+            if isinstance(data, BackendArray):
+                return True
+            kind = type(data)
+            if kind is LazilyIndexedArray:
+                if not all(
+                    isinstance(k, slice) and k == slice(None) for k in data.key.tuple
+                ):
+                    return False
+            elif kind not in (MemoryCachedArray, CopyOnWriteArray) and not (
+                # decoding wrappers (bool, string, mask/scale ...) are reapplied
+                # identically to the rewritten file
+                kind.__module__.startswith("xarray.coding.")
+                or kind.__module__ == "xarray.conventions"
+            ):
+                return False
+            data = data.array
+    except AttributeError:
+        return False
+    return False
+
+
+def _load_transformed_lazy(datasets: Iterable[Dataset], target: Path) -> None:
+    """Load lazily transformed variables before ``target`` is overwritten. See #112.
+
+    Data loaded from a netCDF file stays lazy, and xarray reopens the file by
+    path whenever it reads. A lazy transformation (e.g. ``isel`` to thin or
+    reorder draws) is stored as "read the file, then index", so once ``target``
+    has been replaced by a file which already holds the transformed values, the
+    live variable applies the transformation a second time.
+
+    Variables which read the file untransformed are left lazy: they read the
+    same values from the rewritten file. Only transformed variables are loaded,
+    so this costs no more memory than the transformed data itself. A variable
+    known to be backed by a different file is left alone.
+    """
+    if not target.exists():
+        return
+    target = _resolved(target)
+    for ds in datasets:
+        for var in ds.variables.values():
+            try:
+                if var._in_memory:
+                    continue
+            except AttributeError:
+                pass  # cannot tell: load() is a no-op for in-memory data
+            source = var.encoding.get("source")
+            try:
+                if source is not None and _resolved(Path(source)) != target:
+                    continue
+            except (TypeError, ValueError, OSError):
+                pass
+            if not _reads_file_unchanged(var):
+                var.load()
+
+
+def _idata_datasets(idata: InferenceData) -> List[Dataset]:
+    names = list(getattr(idata, "_groups_all", None) or idata.groups())
+    return [ds for ds in (getattr(idata, n, None) for n in names) if ds is not None]
+
+
+def _save_figure(
+    fig: plt.Figure, target: Path, written: Dict[Path, Any], incremental: bool
+) -> None:
+    """Save ``fig`` to ``target`` unless an incremental save already wrote it. See #110.
+
+    ``written`` maps each file a state has written to what it wrote. A figure is
+    skipped only if that very figure object was written to ``target`` by this
+    state and the file is still there; a new figure under the same name is saved.
+    """
+    key = _resolved(target)
+    if not (incremental and written.get(key) is fig and target.exists()):
+        fig.savefig(target, dpi=300, bbox_inches="tight")
+        written[key] = fig
+    plt.close(fig)  # free memory in long pipelines
+
+
+def _save_csv(
+    obj: pd.DataFrame | pd.Series,
+    target: Path,
+    written: Dict[Path, Any],
+    incremental: bool,
+) -> None:
+    """Write ``obj`` to ``target`` as csv unless an incremental save already wrote
+    exactly this content. Tables are compared by content, so one edited in place
+    is rewritten. See #110."""
+    text = obj.to_csv()
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    key = _resolved(target)
+    if incremental and written.get(key) == digest and target.exists():
+        return
+    with target.open("w", encoding="utf-8", newline="") as fp:
+        fp.write(text)
+    written[key] = digest
 
 
 def _resolved(path: Path) -> Path:
@@ -94,6 +222,9 @@ class ModelAnalysisState:
         # saves only trust existing files in these directories; files left by
         # another run (or another state) are always overwritten. See #94.
         self._synced_dirs: set[Path] = set()
+        # Output files this object has written and what it wrote there, so an
+        # incremental save does not render and write them again. See #110.
+        self._written_outputs: Dict[Path, Any] = {}
 
     @property
     def model_name(self) -> str:
@@ -333,8 +464,10 @@ class ModelAnalysisState:
             incremental: If True, skip saving heavy immutable data (features, model.pkl)
                          if this object already wrote them to (or was loaded from)
                          ``path``. Files in ``path`` left by anything else are
-                         overwritten. Still saves inference_data and diagnostics
-                         which may change during communicate.
+                         overwritten. Diagnostics may change during communicate, so
+                         they are still saved, but a figure this object already
+                         wrote to ``path`` and a table whose content is unchanged
+                         are not written again. inference_data is still saved.
         """
         _ensure_dir(path)
         incremental = incremental and _resolved(path) in self._synced_dirs
@@ -389,22 +522,30 @@ class ModelAnalysisState:
             for name, obj in self.diagnostics.items():
                 # save any figures separately as pngs
                 if isinstance(obj, plt.Figure):
-                    obj.savefig(
+                    _save_figure(
+                        obj,
                         path / "diagnostics" / f"{name}.png",
-                        dpi=300,
-                        bbox_inches="tight",
+                        self._written_outputs,
+                        incremental,
                     )
-                    plt.close(obj)
                 # if any dataframes/series save as .csv
                 # az.summary returns pd.DataFrame or xarray.Dataset
                 # az.loo, az.waic return ELPDData objects, which inherit from pd.Series
                 elif isinstance(obj, pd.DataFrame) or isinstance(obj, pd.Series):
-                    obj.to_csv(path / "diagnostics" / f"inference_data_{name}.csv")
+                    _save_csv(
+                        obj,
+                        path / "diagnostics" / f"inference_data_{name}.csv",
+                        self._written_outputs,
+                        incremental,
+                    )
                 # xarray.DataArray (e.g. loo_i, pareto_k, waic_i): save as .csv
                 # so per-observation values are recoverable. See issue #77.
                 elif isinstance(obj, DataArray):
-                    obj.to_dataframe().to_csv(
-                        path / "diagnostics" / f"inference_data_{name}.csv"
+                    _save_csv(
+                        obj.to_dataframe(),
+                        path / "diagnostics" / f"inference_data_{name}.csv",
+                        self._written_outputs,
+                        incremental,
                     )
                 # if any xarray.Dataset objects, save as .nc
                 # az.summary returns pd.DataFrame or xarray.Dataset
@@ -413,6 +554,7 @@ class ModelAnalysisState:
                     tmp = target.with_suffix(
                         ".tmp.nc"
                     )  # arviz lazily load the inf data so it remains open. This seems to be the best approach to saving the file
+                    _load_transformed_lazy([obj], target)
                     obj.to_netcdf(tmp)
                     tmp.replace(target)
 
@@ -425,6 +567,9 @@ class ModelAnalysisState:
                 tmp = target.with_suffix(
                     ".tmp.nc"
                 )  # arviz lazily load the inf data so it remains open. This seems to be the best approach to saving the file
+                # ... but replacing the file under lazily transformed data
+                # corrupts it, so load that part first. See #112.
+                _load_transformed_lazy(_idata_datasets(self.inference_data), target)
                 self.inference_data.to_netcdf(tmp)
                 tmp.replace(target)
                 # Update saved signature after successful save
@@ -558,6 +703,8 @@ class AnalysisState:
         # Directories this state has saved to or been loaded from; see
         # ModelAnalysisState._synced_dirs and #94.
         self._synced_dirs: set[Path] = set()
+        # See ModelAnalysisState._written_outputs and #110.
+        self._written_outputs: Dict[Path, Any] = {}
 
     @property
     def data(self) -> pd.DataFrame:
@@ -821,7 +968,9 @@ class AnalysisState:
                          processed_data.parquet, features.pkl) if this state already
                          wrote them to (or was loaded from) ``path``. Files in
                          ``path`` left by another run are overwritten. Communicate
-                         outputs and model states are still saved.
+                         outputs and model states are still saved, except a figure
+                         this state already wrote to ``path`` and a table whose
+                         content is unchanged, which are not written again.
         """
         _ensure_dir(path)
         # Each model decides for itself whether its directory is in sync.
@@ -877,11 +1026,18 @@ class AnalysisState:
 
             for name, obj in self._communicate.items():
                 if isinstance(obj, plt.Figure):
-                    obj.savefig(comm_path / f"{name}.png", dpi=300, bbox_inches="tight")
-                    plt.close(obj)  # free memory in long pipelines
+                    _save_figure(
+                        obj,
+                        comm_path / f"{name}.png",
+                        self._written_outputs,
+                        incremental,
+                    )
                 elif isinstance(obj, pd.DataFrame):
-                    obj.to_csv(
+                    _save_csv(
+                        obj,
                         comm_path / f"{name}.csv",
+                        self._written_outputs,
+                        incremental,
                     )
                 else:
                     raise TypeError(

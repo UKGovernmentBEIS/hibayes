@@ -116,11 +116,22 @@ When frequent saves are enabled, hibayes uses **incremental saving** to avoid re
 
 A file is only skipped when the same state object already wrote it to that directory, or was loaded from it (as in `hibayes-comm --analysis-state X --out X`). Files left in `--out` by an earlier run are always overwritten on the first save, so re-running into an existing output directory never mixes one run's posterior with another run's features or data.
 
-Files that may change are always saved:
+Files that may change are saved when they have changed:
 
-- `diagnostics.json` (checkers add new diagnostics)
-- Diagnostic figures and summary files
+- `diagnostics.json` (checkers add new diagnostics) is always written
+- Diagnostic and communicate figures are written once: a figure the state has already written to that directory is not rendered again. A new figure stored under the same name is written
+- Diagnostic and communicate tables (`.csv`) are written when their content differs from what the state last wrote
 - `inference_data.nc` when new groups are added (e.g., posterior predictive samples)
+
+::: {.callout-note}
+A figure is recognised by the figure object, not by what is drawn on it. If you edit a figure in place after it has been saved, store it again under a new name or do a full save (`incremental=False`).
+:::
+
+#### Lazily loaded inference data
+
+A loaded state reads `inference_data.nc` lazily: values are read from the file when they are first used. Saving a state back to the directory it was loaded from replaces that file. Before it does, hibayes loads into memory any variable carrying a lazy transformation (for example a posterior thinned or reordered with `isel`), because such a variable would otherwise apply its transformation again to the rewritten file. Untransformed variables stay lazy.
+
+This covers the data held by the state. An object you derived from it earlier and kept yourself (e.g. `thinned = state.inference_data.posterior.isel(draw=slice(None, None, 10))`) is not known to the state: call `.load()` on it before saving if you will use it afterwards.
 
 This typically provides **10x or greater speedup** for frequent saves compared to full saves, making crash recovery essentially free in terms of performance overhead.
 
