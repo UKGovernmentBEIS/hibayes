@@ -20,3 +20,19 @@ def validate_config_keys(
             f"Unknown keys in {config_name}: {', '.join(suggestions)}. "
             f"Allowed keys are: {sorted(allowed_keys)}"
         )
+
+
+def ensure_config_mapping(section: Any, config_name: str) -> Dict[str, Any]:
+    """Return a config section as a dict, treating an empty section as {}.
+
+    Raises if the section is set to something other than a mapping, so a
+    misplaced list or string fails loudly instead of being read as defaults.
+    """
+    if section is None:
+        return {}
+    if not isinstance(section, dict):
+        raise ValueError(
+            f"Expected {config_name} to be a mapping of keys to values, "
+            f"got {type(section).__name__}: {section!r}"
+        )
+    return section
