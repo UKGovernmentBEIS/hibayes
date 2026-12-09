@@ -167,6 +167,10 @@ class ModelAnalysisState:
         redundant expensive computations. Both checkers and communicators should
         use this method instead of calling az.summary() directly.
 
+        The summary is cached and returned at full precision, so checkers
+        compare exact values against their thresholds. Pass round_to to get a
+        rounded copy for display.
+
         Args:
             **kwargs: Additional keyword arguments passed to az.summary() when
                 computing the summary (e.g., var_names, round_to). Note that the
@@ -176,9 +180,12 @@ class ModelAnalysisState:
         Returns:
             pd.DataFrame: The ArviZ summary, optionally filtered by var_names.
         """
-        # Compute and cache full summary if not already present
+        # Compute and cache full summary if not already present. ArviZ rounds
+        # by default (r_hat to 2 decimals); round_to="none" keeps full precision.
         if "summary" not in self._diagnostics or self._diagnostics["summary"] is None:
-            self._diagnostics["summary"] = az.summary(self.inference_data)
+            self._diagnostics["summary"] = az.summary(
+                self.inference_data, round_to="none"
+            )
 
         summary = self._diagnostics["summary"]
 
@@ -193,9 +200,13 @@ class ModelAnalysisState:
                 )
             summary = summary.loc[summary.index.isin(matching_rows)]
 
-        # Apply rounding if specified
+        # Apply rounding if specified ("none" means unrounded, as in az.summary)
         round_to = kwargs.get("round_to")
-        if round_to is not None and isinstance(summary, pd.DataFrame):
+        if (
+            round_to is not None
+            and round_to not in ("none", "None")
+            and isinstance(summary, pd.DataFrame)
+        ):
             summary = summary.round(round_to)
 
         return summary

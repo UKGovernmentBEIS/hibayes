@@ -322,8 +322,9 @@ def r_hat(threshold: float = 1.01):
         # every draw (e.g. a dummy-coded reference level fixed at 0). Such a
         # parameter carries no convergence information, so leave it out. A NaN
         # on a parameter that does vary still counts as a failure. Constancy
-        # is decided from unrounded draws: the cached summary is rounded, so
-        # its sd cannot tell zero spread from a very small one.
+        # is decided from the draws themselves: a summary cached by an older
+        # version is rounded, so its sd cannot tell zero spread from a very
+        # small one.
         nan_params = r_hats.index[r_hats.isna()]
         if len(nan_params):
             spread = az.summary(
