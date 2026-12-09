@@ -194,7 +194,6 @@ def extract_features(
         # continuous
         for feat in continuous_features:
             series = state.processed_data[feat]
-            dtype = infer_jax_dtype(series)
             if standardise:
                 # Standardise using train data statistics only
                 if train_mask is not None:
@@ -209,6 +208,8 @@ def extract_features(
                     display.logger.info(
                         f"Standardised continuous '{feat}' (mean: {mean}, std: {std})"
                     )
+            # Infer after standardising: z-scores of an integer column are floats.
+            dtype = infer_jax_dtype(state.processed_data[feat])
 
             if test_mask is not None:
                 features[feat] = jnp.asarray(
@@ -377,25 +378,21 @@ def extract_features_deprecated(
 
         features: Features = {}
         for feature_name in feature_names:
-            dtype = infer_jax_dtype(state.processed_data[feature_name])
             if standardise:
                 mean = state.processed_data[feature_name].mean()
                 std = state.processed_data[feature_name].std()
                 state.processed_data[feature_name] = (
                     state.processed_data[feature_name] - mean
                 ) / (std + 1e-8)
-
-                features[feature_name] = jnp.array(
-                    state.processed_data[feature_name].values, dtype=dtype
-                )
                 if display:
                     display.logger.info(
                         f"Standardised '{feature_name}' (mean: {mean}, std: {std})"
                     )
-            else:
-                features[feature_name] = jnp.array(
-                    state.processed_data[feature_name].values, dtype=dtype
-                )
+            # Infer after standardising: z-scores of an integer column are floats.
+            dtype = infer_jax_dtype(state.processed_data[feature_name])
+            features[feature_name] = jnp.array(
+                state.processed_data[feature_name].values, dtype=dtype
+            )
             if display:
                 display.logger.info(f"Extracted '{feature_name}' with dtype: {dtype}")
 
