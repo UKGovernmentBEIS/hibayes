@@ -69,7 +69,7 @@ Supports effect coding, custom reference categories, custom category ordering, a
 
 **`drop_rows_with_missing_features`** - Remove rows with missing values in specified columns.
 
-**`combine_columns`** - Join several columns into one string column, e.g. an item id that is unique across benchmarks (`combine_columns: {new_column: item, columns: [dataset, task]}`). Sample ids usually restart in every dataset, so `task` alone would merge unrelated items.
+**`combine_columns`** - Join several columns into one string column, e.g. an item id that is unique across benchmarks (`combine_columns: {new_column: item, columns: [dataset, task]}`). Sample ids usually restart in every dataset, so `task` alone would merge unrelated items. If two different combinations of values would produce the same id (possible only when a value contains the separator), the processor raises an error naming one colliding pair; pick a `separator` that does not appear in the values.
 
 **`set_dims`** - Name the dimensions of model variables that `extract_features` doesn't know about, such as a custom model's `numpyro.deterministic` sites (`set_dims: {dims: {accuracy: [model]}}`), so plots and tables are labelled. Run it after `extract_features`.
 

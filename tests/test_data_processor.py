@@ -15,6 +15,7 @@ from hibayes.process import (
     ProcessConfig,
     drop_rows_with_missing_features,
     extract_features,
+    extract_features_deprecated,
     extract_observed_feature,
     groupby,
     map_columns,
@@ -474,6 +475,84 @@ class TestExtractFeatures:
         state = extract_features(categorical_features=["model"])(state)
         assert state.coords["model"] == ["claude", "gpt"]
         assert np.asarray(state.features["model_index"]).tolist() == [1, 0, 1]
+
+    @pytest.fixture
+    def integer_feature_data(self) -> pd.DataFrame:
+        """An integer-valued continuous column, such as a token count."""
+        return pd.DataFrame(
+            {
+                "total_tokens": [120, 480, 510, 530, 495, 900, 470, 505],
+                "is_test": [False, False, False, False, False, False, True, True],
+            }
+        )
+
+    def test_standardise_integer_feature_keeps_fractional_values(
+        self, integer_feature_data: pd.DataFrame
+    ):
+        """Standardised integer columns must stay as z-scores, not be cut to ints.
+
+        Casting the z-scores back to the column's integer dtype sets every value
+        within one standard deviation of the mean to zero.
+        """
+        tokens = integer_feature_data["total_tokens"]
+        expected = (tokens - tokens.mean()) / (tokens.std() + 1e-8)
+
+        result = extract_features(
+            continuous_features=["total_tokens"], standardise=True
+        )(AnalysisState(data=integer_feature_data))
+
+        feature = result.features["total_tokens"]
+        assert jnp.issubdtype(feature.dtype, jnp.floating)
+        assert jnp.allclose(feature, jnp.array(expected.values), atol=1e-5)
+
+    def test_standardise_integer_feature_with_test_split(
+        self, integer_feature_data: pd.DataFrame
+    ):
+        """Train and test parts of a standardised integer column both stay float."""
+        tokens = integer_feature_data["total_tokens"]
+        is_test = integer_feature_data["is_test"]
+        train = tokens[~is_test]
+        expected = (tokens - train.mean()) / (train.std() + 1e-8)
+
+        result = extract_features(
+            continuous_features=["total_tokens"], standardise=True, test="is_test"
+        )(AnalysisState(data=integer_feature_data))
+
+        for feature, mask in (
+            (result.features["total_tokens"], ~is_test),
+            (result.test_features["total_tokens"], is_test),
+        ):
+            assert jnp.issubdtype(feature.dtype, jnp.floating)
+            assert jnp.allclose(feature, jnp.array(expected[mask].values), atol=1e-5)
+
+    def test_standardise_integer_feature_deprecated_processor(
+        self, integer_feature_data: pd.DataFrame
+    ):
+        """extract_features_deprecated keeps z-scores of integer columns too."""
+        tokens = integer_feature_data["total_tokens"]
+        expected = (tokens - tokens.mean()) / (tokens.std() + 1e-8)
+
+        result = extract_features_deprecated(
+            feature_names=["total_tokens"], standardise=True
+        )(AnalysisState(data=integer_feature_data))
+
+        feature = result.features["total_tokens"]
+        assert jnp.issubdtype(feature.dtype, jnp.floating)
+        assert jnp.allclose(feature, jnp.array(expected.values), atol=1e-5)
+
+    def test_unstandardised_integer_feature_stays_integer(
+        self, integer_feature_data: pd.DataFrame
+    ):
+        """Without standardisation an integer column, such as a count, stays int."""
+        result = extract_features(continuous_features=["total_tokens"])(
+            AnalysisState(data=integer_feature_data)
+        )
+
+        feature = result.features["total_tokens"]
+        assert feature.dtype == jnp.int32
+        assert np.asarray(feature).tolist() == (
+            integer_feature_data["total_tokens"].tolist()
+        )
 
 
 class TestExtractPredictors:

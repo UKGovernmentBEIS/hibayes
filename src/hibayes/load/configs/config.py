@@ -5,6 +5,7 @@ from typing import Any, ClassVar, Dict, List
 import yaml
 
 from hibayes.utils import init_logger
+from hibayes.utils.config import ensure_config_mapping, validate_config_keys
 
 from ...registry import RegistryInfo, _import_path, registry_get
 from .._extractor import Extractor
@@ -78,25 +79,64 @@ class DataLoaderConfig:
 
     @classmethod
     def from_dict(cls, config_dict: Dict[str, Any] | None) -> "DataLoaderConfig":
-        if config_dict is None:
-            config_dict = {}
+        config_dict = ensure_config_mapping(config_dict, "DataLoaderConfig")
+        validate_config_keys(config_dict, {"paths", "extractors"}, "DataLoaderConfig")
+
         # get paths for logs and processed data
-        config_paths = config_dict.get("paths", {})
+        config_paths = ensure_config_mapping(
+            config_dict.get("paths"), "data_loader.paths"
+        )
+        validate_config_keys(
+            config_paths,
+            {"files_to_process", "extracted_data", "cache_path", "output_dir"},
+            "data_loader.paths",
+        )
         files_to_process = config_paths.get("files_to_process", [])
         extracted_data = config_paths.get("extracted_data", [])
         cache_path = config_paths.get("cache_path")
         output_dir = config_paths.get("output_dir")
 
+        extractors_config = ensure_config_mapping(
+            config_dict.get("extractors"), "data_loader.extractors"
+        )
+        if "custom" in extractors_config:
+            raise ValueError(
+                "The 'custom' block in data_loader.extractors is no longer "
+                "supported. Point 'path' at the file that defines your extractors "
+                "and list them under 'enabled', for example:\n"
+                "  extractors:\n"
+                "    path: my_custom_extractors.py\n"
+                "    enabled:\n"
+                "      - base_extractor\n"
+                "      - my_custom_extractor"
+            )
+        validate_config_keys(
+            extractors_config, {"path", "enabled"}, "data_loader.extractors"
+        )
+
         enabled_extractors = []
 
         # Import custom extractors if specified
-        if custom_path := config_dict.get("extractors", {}).get("path", None):
+        if custom_path := extractors_config.get("path", None):
             if not isinstance(custom_path, list):
                 custom_path = [custom_path]
             for path in custom_path:
                 _import_path(path)
 
-        extractors_section = config_dict.get("extractors", {}).get("enabled", None)
+        extractors_section = extractors_config.get("enabled", None)
+        if extractors_section is not None and not isinstance(
+            extractors_section, (list, dict)
+        ):
+            hint = (
+                f" For a single extractor use 'enabled: [{extractors_section}]'."
+                if isinstance(extractors_section, str)
+                else ""
+            )
+            raise ValueError(
+                "Expected data_loader.extractors.enabled to be a list of extractor "
+                "names or a mapping of extractor names to kwargs, got "
+                f"{type(extractors_section).__name__}: {extractors_section!r}.{hint}"
+            )
         if isinstance(extractors_section, list):
             for extractor in extractors_section:
                 if isinstance(extractor, dict):

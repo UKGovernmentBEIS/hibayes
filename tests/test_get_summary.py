@@ -3,9 +3,11 @@
 import numpy as np
 import pandas as pd
 import arviz as az
+import pytest
 import xarray as xr
 
 from hibayes.analysis_state import ModelAnalysisState
+from hibayes.check import r_hat
 from hibayes.model import ModelConfig
 
 
@@ -150,6 +152,84 @@ class TestGetSummary:
         summary = state.get_summary()
         assert "test_var1" in summary.index
         assert "test_var2" in summary.index
+
+
+def create_state_with_chain_shift(shift_scale):
+    """State with one parameter whose four chain means are slightly offset.
+
+    A scale of 1.0 gives an exact R-hat of about 1.006; larger scales push
+    the chains further apart.
+    """
+    rng = np.random.default_rng(123)
+    shifts = shift_scale * np.array([-0.16, -0.053, 0.053, 0.16])
+    draws = rng.normal(size=(4, 500)) + shifts[:, None]
+    return ModelAnalysisState(
+        model=lambda **kwargs: None,
+        model_config=ModelConfig(),
+        inference_data=az.from_dict(posterior={"x": draws}),
+        is_fitted=True,
+    )
+
+
+class TestSummaryPrecision:
+    """The cached summary keeps full precision; rounding is per call."""
+
+    def test_r_hat_passes_between_rounding_boundary_and_threshold(self):
+        """An R-hat in [1.005, 1.01) is below 1.01 and must pass.
+
+        Rounded to two decimals it becomes 1.01, which is not below 1.01.
+        """
+        state = create_state_with_chain_shift(1.0)
+        exact = float(az.rhat(state.inference_data)["x"])
+        assert 1.005 <= exact < 1.01
+
+        _, result = r_hat(threshold=1.01)(state)
+
+        assert result == "pass"
+        assert state.diagnostic("r_hat")[0] == pytest.approx(exact)
+
+    def test_r_hat_fails_at_or_above_threshold(self):
+        """An R-hat above the threshold still fails."""
+        state = create_state_with_chain_shift(1.5)
+        exact = float(az.rhat(state.inference_data)["x"])
+        assert 1.01 <= exact < 1.015  # would round to 1.01 as well
+
+        _, result = r_hat(threshold=1.01)(state)
+
+        assert result == "fail"
+
+    def test_round_to_can_return_more_decimals_than_arviz_default(self):
+        """round_to=4 matches az.summary(round_to=4), not a re-rounded default."""
+        state = create_state_with_chain_shift(1.0)
+        state.get_summary()  # populate the cache first
+
+        summary = state.get_summary(round_to=4)
+
+        expected = az.summary(state.inference_data, round_to=4)
+        pd.testing.assert_frame_equal(summary, expected, check_exact=True)
+        assert summary.loc["x", "r_hat"] != round(summary.loc["x", "r_hat"], 2)
+
+    def test_round_to_does_not_change_cache(self):
+        """Rounding applies to the returned copy only."""
+        state = create_state_with_chain_shift(1.0)
+        exact = az.summary(state.inference_data, round_to="none")
+
+        rounded = state.get_summary(round_to=2)
+
+        pd.testing.assert_frame_equal(rounded, exact.round(2), check_exact=True)
+        pd.testing.assert_frame_equal(
+            state.diagnostics["summary"], exact, check_exact=True
+        )
+
+    def test_round_to_none_string_returns_unrounded(self):
+        """round_to="none" is ArviZ's spelling for no rounding."""
+        state = create_state_with_chain_shift(1.0)
+
+        summary = state.get_summary(round_to="none")
+
+        pd.testing.assert_frame_equal(
+            summary, az.summary(state.inference_data, round_to="none"), check_exact=True
+        )
 
 
 class TestGetSummaryRoundtrip:

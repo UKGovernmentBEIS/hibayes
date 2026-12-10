@@ -112,7 +112,7 @@ When frequent saves are enabled, hibayes uses **incremental saving** to avoid re
 - `data.parquet` and `processed_data.parquet` (data doesn't change after processing)
 - `features.pkl`, `coords.json`, `dims.json` (static after extraction)
 - `model.pkl` for each model (model function doesn't change)
-- `inference_data.nc` if the posterior samples haven't changed
+- `inference_data.nc` if its content is the same as what is already on disk
 
 A file is only skipped when the same state object already wrote it to that directory, or was loaded from it (as in `hibayes-comm --analysis-state X --out X`). Files left in `--out` by an earlier run are always overwritten on the first save, so re-running into an existing output directory never mixes one run's posterior with another run's features or data.
 
@@ -121,7 +121,7 @@ Files that may change are saved when they have changed:
 - `diagnostics.json` (checkers add new diagnostics) is always written
 - Diagnostic and communicate figures are written once: a figure the state has already written to that directory is not rendered again. A new figure stored under the same name is written
 - Diagnostic and communicate tables (`.csv`) are written when their content differs from what the state last wrote
-- `inference_data.nc` when new groups are added (e.g., posterior predictive samples)
+- `inference_data.nc` is written when its content differs from what is on disk (e.g. posterior predictive samples were added)
 
 ::: {.callout-note}
 A figure is recognised by the figure object, not by what is drawn on it. If you edit a figure in place after it has been saved, store it again under a new name or do a full save (`incremental=False`).
@@ -140,6 +140,22 @@ This typically provides **10x or greater speedup** for frequent saves compared t
 state.save(path, incremental=False)  # Full save (default)
 state.save(path, incremental=True)   # Skip unchanged files
 ```
+
+##### How changes to the inference data are detected
+
+Each incremental save computes a fingerprint (hash) of the in-memory `InferenceData` and rewrites the file unless that fingerprint equals the one recorded for the file on disk. This fingerprint covers:
+
+- the groups and the variables in each group
+- every value of every variable, including coordinates
+- each variable's dtype, dimensions and shape
+- attributes on the `InferenceData`, on each group and on each variable, including the numeric type of an attribute (`np.int8(3)` and `3` differ)
+- the encodings that affect what is read back (storage-only settings such as compression are ignored)
+
+Saves with no changes do not result in a rewrite.
+
+The fingerprint of the file on disk is stored in `inference_data.fingerprint.json`, together with the size, timestamps and inode of the `.nc` it describes. If the `.nc` is replaced, edited or deleted by anything else, the recorded fingerprint no longer applies and the next save rewrites the file.
+
+Note that only `inference_data.nc` is compared by content. The other files listed above are skipped on the basis described earlier: the same state object already wrote them to, or was loaded from, that directory.
 
 #### Folder layout
 
@@ -161,6 +177,7 @@ results/
         ├── metadata.json
         ├── model_config.json
         ├── inference_data.nc
+        ├── inference_data.fingerprint.json
         └── diagnostics.json
 ```
 

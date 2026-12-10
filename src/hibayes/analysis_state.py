@@ -24,6 +24,17 @@ from xarray import DataArray, Dataset, open_dataset
 
 import arviz as az
 
+from ._idata_fingerprint import (
+    SIDECAR_NAME,
+    Baseline,
+    FileIdentity,
+    LazyHashMemo,
+    UnsupportedForFingerprint,
+    fingerprint_idata,
+    read_sidecar,
+    write_sidecar,
+)
+
 try:  # xarray internals, used only to recognise untransformed lazy variables
     from xarray.backends.common import BackendArray
     from xarray.core.indexing import (
@@ -178,6 +189,22 @@ def _resolved(path: Path) -> Path:
     return Path(path).resolve()
 
 
+def _unlink_quietly(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _remove_sidecar(sidecar: Path) -> None:
+    try:
+        sidecar.unlink(missing_ok=True)
+    except OSError:
+        logger.warning(
+            "Could not remove stale fingerprint sidecar %s", sidecar, exc_info=True
+        )
+
+
 class ModelAnalysisState:
     """State of the model analysis. This class is used to store the model, model configuration, inference data, and diagnostics."""
 
@@ -216,8 +243,12 @@ class ModelAnalysisState:
         # The log file of the run which fitted the model (see
         # utils.logger.active_log_file), set by fit() and kept with the model.
         self.log_file: str | None = None
-        # Track what we last saved to detect changes for incremental saves
-        self._saved_idata_signature: Optional[Dict[str, set]] = None
+        # Fingerprint of the inference data in the .nc file we last wrote or
+        # loaded, used to detect changes for incremental saves.
+        self._idata_baseline: Optional[Baseline] = None
+        # Hashes of inference-data variables that are still unloaded, so that
+        # repeated saves do not re-read them from disk.
+        self._idata_hash_memo = LazyHashMemo()
         # Directories this object has saved to or been loaded from. Incremental
         # saves only trust existing files in these directories; files left by
         # another run (or another state) are always overwritten. See #94.
@@ -298,6 +329,10 @@ class ModelAnalysisState:
         redundant expensive computations. Both checkers and communicators should
         use this method instead of calling az.summary() directly.
 
+        The summary is cached and returned at full precision, so checkers
+        compare exact values against their thresholds. Pass round_to to get a
+        rounded copy for display.
+
         Args:
             **kwargs: Additional keyword arguments passed to az.summary() when
                 computing the summary (e.g., var_names, round_to). Note that the
@@ -307,9 +342,12 @@ class ModelAnalysisState:
         Returns:
             pd.DataFrame: The ArviZ summary, optionally filtered by var_names.
         """
-        # Compute and cache full summary if not already present
+        # Compute and cache full summary if not already present. ArviZ rounds
+        # by default (r_hat to 2 decimals); round_to="none" keeps full precision.
         if "summary" not in self._diagnostics or self._diagnostics["summary"] is None:
-            self._diagnostics["summary"] = az.summary(self.inference_data)
+            self._diagnostics["summary"] = az.summary(
+                self.inference_data, round_to="none"
+            )
 
         summary = self._diagnostics["summary"]
 
@@ -324,9 +362,13 @@ class ModelAnalysisState:
                 )
             summary = summary.loc[summary.index.isin(matching_rows)]
 
-        # Apply rounding if specified
+        # Apply rounding if specified ("none" means unrounded, as in az.summary)
         round_to = kwargs.get("round_to")
-        if round_to is not None and isinstance(summary, pd.DataFrame):
+        if (
+            round_to is not None
+            and round_to not in ("none", "None")
+            and isinstance(summary, pd.DataFrame)
+        ):
             summary = summary.round(round_to)
 
         return summary
@@ -406,41 +448,6 @@ class ModelAnalysisState:
         features["obs"] = None
         return features
 
-    def _get_idata_signature(self) -> Dict[str, set] | None:
-        """Get a signature of the inference_data to detect changes.
-
-        Returns a dict mapping group names to sets of variable names.
-        Returns None if inference_data is None or empty.
-        """
-        if self._inference_data is None:
-            return None
-        try:
-            groups = list(self._inference_data._groups)
-            if not groups:
-                return None
-            sig = {}
-            for group in groups:
-                ds = getattr(self._inference_data, group, None)
-                if ds is not None and hasattr(ds, "data_vars"):
-                    sig[group] = set(ds.data_vars.keys())
-                else:
-                    sig[group] = set()
-            return sig
-        except Exception:
-            # If we can't get signature, assume changed
-            return None
-
-    def _idata_has_changed(self) -> bool:
-        """Check if inference_data has changed since last save."""
-        if self._saved_idata_signature is None:
-            # Never saved, so consider it changed
-            return True
-        current_sig = self._get_idata_signature()
-        if current_sig is None:
-            # Can't determine, assume changed
-            return True
-        return current_sig != self._saved_idata_signature
-
     def save(self, path: Path, incremental: bool = False) -> None:
         """
         save the model state
@@ -457,7 +464,8 @@ class ModelAnalysisState:
               ├── features.pkl
               ├── coords.json
               ├── diagnostics.json
-              └── inference_data.nc notive netcdf - see arviz for more info
+              ├── inference_data.nc native netcdf - see arviz for more info
+              └── inference_data.fingerprint.json content fingerprint of the .nc
 
         Args:
             path: Directory to save the model state to.
@@ -467,7 +475,24 @@ class ModelAnalysisState:
                          overwritten. Diagnostics may change during communicate, so
                          they are still saved, but a figure this object already
                          wrote to ``path`` and a table whose content is unchanged
-                         are not written again. inference_data is still saved.
+                         are not written again.
+                         inference_data.nc is skipped only when, in addition, a
+                         content fingerprint of the inference data (values, dtypes,
+                         dims, attributes and relevant encodings) equals the one
+                         recorded for the file on disk in
+                         ``inference_data.fingerprint.json``.
+
+        Inference data with unsupported dtypes, attributes or encodings (including
+        lossy encodings such as ``scale_factor``) cannot be fingerprinted and is
+        rewritten on every save.
+
+        Fingerprinting reads variables that are still lazily loaded from disk.
+        Their hashes are remembered for as long as they stay unloaded and
+        unmodified, so only the first save after a load pays for that read.
+
+        The fingerprint file is written whenever ``inference_data.nc`` is
+        written, incremental or not, and is only trusted while the size,
+        timestamps and inode of ``inference_data.nc`` are the ones it recorded.
         """
         _ensure_dir(path)
         incremental = incremental and _resolved(path) in self._synced_dirs
@@ -558,27 +583,97 @@ class ModelAnalysisState:
                     obj.to_netcdf(tmp)
                     tmp.replace(target)
 
-        wrote_inference_data = False
-        if self.inference_data is not None:
-            should_save_idata = not incremental or self._idata_has_changed()
-            if should_save_idata:
-                wrote_inference_data = True
-                target = path / "inference_data.nc"
-                tmp = target.with_suffix(
-                    ".tmp.nc"
-                )  # arviz lazily load the inf data so it remains open. This seems to be the best approach to saving the file
-                # ... but replacing the file under lazily transformed data
-                # corrupts it, so load that part first. See #112.
-                _load_transformed_lazy(_idata_datasets(self.inference_data), target)
-                self.inference_data.to_netcdf(tmp)
-                tmp.replace(target)
-                # Update saved signature after successful save
-                self._saved_idata_signature = self._get_idata_signature()
+        wrote_inference_data = self._save_inference_data(path, incremental)
 
         self._synced_dirs.add(_resolved(path))
         # not for an incremental save which had nothing new to write
         if wrote_inference_data or not incremental:
             logger.info(f"Saved model {self.model_name} to {path}")
+
+    def _save_inference_data(self, path: Path, incremental: bool) -> bool:
+        """Write inference_data.nc unless an incremental save can prove it is current.
+
+        The .nc is written to a tmp file and moved into place with ``replace``
+        (arviz loads lazily, so the existing file may still be open). The
+        in-memory baseline is cleared and the old sidecar removed before the
+        replace, so a fingerprint never outlives the file it describes; writing
+        the inference data always takes priority over the fingerprint cache.
+        These guarantees cover exceptions and ordinary process crashes only:
+        nothing is fsynced.
+
+        The fingerprint is computed on every call, since a non-incremental save
+        still records it for later ones. ``_idata_hash_memo`` keeps that cheap
+        for lazy variables, and is cleared whenever the file on disk is not the
+        one the baseline describes.
+
+        Returns:
+            True if inference_data.nc was written.
+        """
+        target = path / "inference_data.nc"
+        sidecar = path / SIDECAR_NAME
+        idata = self._inference_data
+        if idata is None:
+            # Nothing to write; any existing file is left as it is.
+            return False
+
+        baseline = self._idata_baseline
+        if baseline is not None and not baseline.identity.matches(target):
+            baseline = None
+        if baseline is None:
+            # The file is not the one we last wrote or loaded, so lazy
+            # variables may no longer read what they read when hashed.
+            self._idata_hash_memo.clear()
+
+        try:
+            current = fingerprint_idata(idata, self._idata_hash_memo)
+        except UnsupportedForFingerprint:
+            logger.debug("Inference data not fingerprintable; rewriting", exc_info=True)
+            current = None
+        except Exception:
+            logger.warning(
+                "Fingerprinting inference data failed; rewriting", exc_info=True
+            )
+            current = None
+
+        if (
+            incremental
+            and baseline is not None
+            and current is not None
+            and baseline.fingerprint == current
+        ):
+            return False
+
+        tmp = target.with_suffix(".tmp.nc")
+        try:
+            # Replacing the file under lazily transformed data corrupts it, so
+            # load that part first. See #112.
+            _load_transformed_lazy(_idata_datasets(idata), target)
+            idata.to_netcdf(tmp)
+            # Invalidate before the replace: from here until a new sidecar has
+            # been written, nothing may claim to describe the file on disk.
+            self._idata_baseline = None
+            _remove_sidecar(sidecar)
+            tmp.replace(target)
+        except BaseException:
+            _unlink_quietly(tmp)
+            raise
+
+        if current is None:
+            # Retry in case the removal above failed. A sidecar that still
+            # survives no longer matches the new file's identity.
+            _remove_sidecar(sidecar)
+            return True
+        try:
+            new_baseline = Baseline(FileIdentity.for_file(target), current)
+            write_sidecar(target, new_baseline)
+            self._idata_baseline = new_baseline
+        except Exception:
+            logger.warning(
+                "Saved inference data but could not write its fingerprint sidecar",
+                exc_info=True,
+            )
+            _remove_sidecar(sidecar)
+        return True
 
     @classmethod
     def load(cls, path: Path) -> "ModelAnalysisState":
@@ -636,6 +731,8 @@ class ModelAnalysisState:
         inference_data = None
         if (path / "inference_data.nc").exists():
             inference_data = InferenceData.from_netcdf(path / "inference_data.nc")
+        elif is_fitted:
+            logger.warning("%s is marked as fitted but has no inference_data.nc", path)
 
         state = cls(
             model=model,
@@ -651,6 +748,7 @@ class ModelAnalysisState:
         )
         state.log_file = meta.get("log_file")
         state._synced_dirs.add(_resolved(path))
+        state._idata_baseline = read_sidecar(path / "inference_data.nc")
         return state
 
 
@@ -970,7 +1068,9 @@ class AnalysisState:
                          ``path`` left by another run are overwritten. Communicate
                          outputs and model states are still saved, except a figure
                          this state already wrote to ``path`` and a table whose
-                         content is unchanged, which are not written again.
+                         content is unchanged, which are not written again; see
+                         ``ModelAnalysisState.save`` for what an incremental save
+                         of a model state skips.
         """
         _ensure_dir(path)
         # Each model decides for itself whether its directory is in sync.

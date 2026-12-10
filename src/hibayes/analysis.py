@@ -20,6 +20,7 @@ from .registry import registry_info
 from .ui import Display
 from .ui.logger import display_message
 from .utils import init_logger
+from .utils.config import ensure_config_mapping, validate_config_keys
 from .utils.logger import logged_stage
 
 logger = init_logger()
@@ -84,28 +85,30 @@ class AnalysisConfig:
         return cls.from_dict(config)
 
     @classmethod
-    def from_dict(cls, config: dict) -> "AnalysisConfig":
+    def from_dict(cls, config: dict | None) -> "AnalysisConfig":
         """Load configuration from a dictionary."""
+        config = ensure_config_mapping(config, "AnalysisConfig")
+        allowed_keys = {
+            "data_loader",
+            "data_process",
+            "model",
+            "check",
+            "communicate",
+            "platform",
+        }
+        validate_config_keys(config, allowed_keys, "AnalysisConfig")
+
+        sections = {
+            key: ensure_config_mapping(config.get(key), key) for key in allowed_keys
+        }
 
         return cls(
-            data_loader=DataLoaderConfig.from_dict(
-                config["data_loader"] if "data_loader" in config else {}
-            ),
-            data_process=ProcessConfig.from_dict(
-                config["data_process"] if "data_process" in config else {}
-            ),
-            models=ModelsToRunConfig.from_dict(
-                config["model"] if "model" in config else {},
-            ),
-            checkers=CheckerConfig.from_dict(
-                config["check"] if "check" in config else {}
-            ),
-            communicate=CommunicateConfig.from_dict(
-                config["communicate"] if "communicate" in config else {}
-            ),
-            platform=PlatformConfig.from_dict(
-                config["platform"] if "platform" in config else {}
-            ),
+            data_loader=DataLoaderConfig.from_dict(sections["data_loader"]),
+            data_process=ProcessConfig.from_dict(sections["data_process"]),
+            models=ModelsToRunConfig.from_dict(sections["model"]),
+            checkers=CheckerConfig.from_dict(sections["check"]),
+            communicate=CommunicateConfig.from_dict(sections["communicate"]),
+            platform=PlatformConfig.from_dict(sections["platform"]),
         )
 
 

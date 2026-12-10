@@ -37,6 +37,7 @@ dependencies = [
     "pytz>=2024.1",
     "psutil>=5.9.0",
     "platformdirs>=4.0.0",
+    "xxhash>=3.0.0",
 ]
 
 [project.urls]

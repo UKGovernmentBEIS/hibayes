@@ -194,7 +194,6 @@ def extract_features(
         # continuous
         for feat in continuous_features:
             series = state.processed_data[feat]
-            dtype = infer_jax_dtype(series)
             if standardise:
                 # Standardise using train data statistics only
                 if train_mask is not None:
@@ -209,6 +208,8 @@ def extract_features(
                     display.logger.info(
                         f"Standardised continuous '{feat}' (mean: {mean}, std: {std})"
                     )
+            # Infer after standardising: z-scores of an integer column are floats.
+            dtype = infer_jax_dtype(state.processed_data[feat])
 
             if test_mask is not None:
                 features[feat] = jnp.asarray(
@@ -377,25 +378,21 @@ def extract_features_deprecated(
 
         features: Features = {}
         for feature_name in feature_names:
-            dtype = infer_jax_dtype(state.processed_data[feature_name])
             if standardise:
                 mean = state.processed_data[feature_name].mean()
                 std = state.processed_data[feature_name].std()
                 state.processed_data[feature_name] = (
                     state.processed_data[feature_name] - mean
                 ) / (std + 1e-8)
-
-                features[feature_name] = jnp.array(
-                    state.processed_data[feature_name].values, dtype=dtype
-                )
                 if display:
                     display.logger.info(
                         f"Standardised '{feature_name}' (mean: {mean}, std: {std})"
                     )
-            else:
-                features[feature_name] = jnp.array(
-                    state.processed_data[feature_name].values, dtype=dtype
-                )
+            # Infer after standardising: z-scores of an integer column are floats.
+            dtype = infer_jax_dtype(state.processed_data[feature_name])
+            features[feature_name] = jnp.array(
+                state.processed_data[feature_name].values, dtype=dtype
+            )
             if display:
                 display.logger.info(f"Extracted '{feature_name}' with dtype: {dtype}")
 
@@ -591,6 +588,8 @@ def combine_columns(
     ``combine_columns: {new_column: item, columns: [dataset, task]}`` gives
     ids like ``"boolq::17"``.
 
+    The separator must distinguish combinations of values after conversion to strings.
+
     Args:
         new_column: Name of the column to create (overwritten if it exists).
         columns: Columns to join, in order.
@@ -614,7 +613,26 @@ def combine_columns(
                 "would be joined as the string 'nan'. Drop or fill them first "
                 "(e.g. with drop_rows_with_missing_features)."
             )
-        data[new_column] = data[columns].astype(str).agg(separator.join, axis=1)
+        parts = data[columns].astype(str)
+        combined = parts.agg(separator.join, axis=1)
+        first_seen = ~parts.duplicated().to_numpy()
+        unique_parts = parts[first_seen]
+        unique_ids = combined[first_seen]
+        clashing = unique_ids.duplicated(keep=False).to_numpy()
+        if clashing.any():
+            clash_id = unique_ids[clashing].iloc[0]
+            first, second = (
+                tuple(row)
+                for row in unique_parts[(unique_ids == clash_id).to_numpy()]
+                .head(2)
+                .itertuples(index=False, name=None)
+            )
+            raise ValueError(
+                "combine_columns: distinct combinations of strings produce the same ID. "
+                f"For example {first} and {second} both give {clash_id!r}. "
+                f"Choose a separator other than {separator!r} that distinguishes {columns}."
+            )
+        data[new_column] = combined
         state.processed_data = data
         if display:
             display.logger.info(

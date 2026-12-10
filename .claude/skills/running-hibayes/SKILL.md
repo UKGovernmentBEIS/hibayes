@@ -83,7 +83,7 @@ hibayes-comm    --config config.yaml --analysis-state .output/model --out .outpu
 Two CLI traps:
 
 - **The communicate command is `hibayes-comm`**, not `hibayes-communicate` (`pyproject.toml` `[project.scripts]` is authoritative).
-- **Running unattended (as an agent, in CI, via DVC): pass `--no-tui` and disable interactive checkers.** By default the CLI launches a Textual TUI, and the `prior_predictive_plot` / `posterior_predictive_plot` checkers default to `interactive: true`, which waits for a human to approve each plot. For any non-interactive run, add `--no-tui` and set `interactive: false` on both plot checkers — the plots are still saved to the model's output dir for review afterwards. (Since hibayes 1.0.0 the checkers detect a non-promptable display, log a warning, and return `NA` rather than hanging forever — but you still get a warning-shaped hole where a check should be, so set the flag.) `--no-frequent-save` exists too but the default (save after every model fit and communicator) is usually what you want: crash recovery is nearly free thanks to incremental saves.
+- **Running unattended (as an agent, in CI, via DVC): pass `--no-tui` and disable interactive checkers.** By default the CLI launches a Textual TUI, and the `prior_predictive_plot` / `posterior_predictive_plot` checkers default to `interactive: true`, which waits for a human to approve each plot. For any non-interactive run, add `--no-tui` and set `interactive: false` on both plot checkers — the plots are still saved to the model's output dir for review afterwards. (Since hibayes 1.0.0 the checkers detect a non-promptable display, log a warning, and return `NA` rather than hanging forever — but you still get a warning-shaped hole where a check should be, so set the flag.) `--no-frequent-save` exists too but the default (save after every model fit and communicator) is usually what you want: crash recovery is nearly free thanks to incremental saves (`inference_data.nc` is rewritten only when its content changed).
 
 ## Letting the human watch the TUI
 
@@ -339,6 +339,7 @@ Everything lands in the `--out` dir:
 ├── communicate/              # model_<model_name>_<vars>_forest.png, model_<model_name>_summary.csv, model_comparison.png, ...
 └── models/<name><tag>/       # e.g. two_level_group_binomialbase — name+tag, no separator; start tags with _ if that bothers you
     ├── inference_data.nc     # ArviZ InferenceData (posterior, predictives)
+    ├── inference_data.fingerprint.json  # content fingerprint of the .nc, used by incremental saves; a cache, safe to delete
     ├── model_config.json
     └── diagnostics/
         ├── diagnostics.json  # r_hat, ess, elpd_waic/loo, pareto_k, ...

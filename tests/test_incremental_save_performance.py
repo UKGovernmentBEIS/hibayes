@@ -95,47 +95,6 @@ class TestIncrementalSavePerformance:
     """Test that incremental save is faster than full save."""
 
     @pytest.mark.slow
-    def test_incremental_save_faster_than_full_save(self, tmp_path: Path):
-        """Test that incremental save is significantly faster after initial save."""
-        # Create test state with realistic sizes
-        analysis_state = create_test_analysis_state(
-            n_rows=5000,
-            n_models=2,
-            n_samples=1000,
-            n_chains=2,
-            n_params=20,
-        )
-
-        out_path = tmp_path / "analysis_output"
-
-        # First save (full) - establishes baseline files
-        start = time.perf_counter()
-        analysis_state.save(out_path, incremental=False)
-        first_full_save_time = time.perf_counter() - start
-
-        # Second full save
-        start = time.perf_counter()
-        analysis_state.save(out_path, incremental=False)
-        second_full_save_time = time.perf_counter() - start
-
-        # Incremental save
-        start = time.perf_counter()
-        analysis_state.save(out_path, incremental=True)
-        incremental_save_time = time.perf_counter() - start
-
-        print(f"\nFirst full save: {first_full_save_time:.3f}s")
-        print(f"Second full save: {second_full_save_time:.3f}s")
-        print(f"Incremental save: {incremental_save_time:.3f}s")
-        print(f"Speedup: {second_full_save_time / incremental_save_time:.1f}x")
-
-        # Incremental should be faster than full save
-        # We expect significant speedup since we skip data.parquet, features.pkl, model.pkl
-        assert incremental_save_time < second_full_save_time, (
-            f"Incremental save ({incremental_save_time:.3f}s) should be faster than "
-            f"full save ({second_full_save_time:.3f}s)"
-        )
-
-    @pytest.mark.slow
     def test_incremental_save_speedup_factor(self, tmp_path: Path):
         """Test that incremental save achieves at least 10x speedup when data is unchanged.
 
