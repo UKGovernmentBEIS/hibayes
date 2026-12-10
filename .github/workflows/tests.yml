@@ -55,3 +55,32 @@ jobs:
         env:
           MPLBACKEND: Agg
         run: uv run --frozen pytest --cov=hibayes --cov-report=term
+
+  test-latest:
+    # The lockfile pins what the job above tests; a user who runs
+    # `pip install hibayes` gets the newest releases the dependency ranges
+    # allow. This job tests against those.
+    name: Pytest (latest dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install the newest allowed dependencies
+        run: |
+          uv venv --python 3.12
+          uv pip install --upgrade -e ".[dev]"
+
+      - name: Show versions
+        run: uv pip list
+
+      - name: Run tests
+        env:
+          MPLBACKEND: Agg
+        run: .venv/bin/python -m pytest
