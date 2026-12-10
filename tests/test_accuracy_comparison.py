@@ -143,6 +143,33 @@ class TestCombineColumns:
         )(state)
         assert state.processed_data["item"].iloc[0] == "a/3"
 
+    def test_repeated_input_tuple_keeps_the_same_id(self):
+        df = pd.DataFrame(
+            {"dataset": ["qa::easy", "qa::easy", "qa"], "task": ["a", "a", "b"]}
+        )
+        state = AnalysisState(data=df, processed_data=df.copy())
+        state = combine_columns(new_column="item", columns=["dataset", "task"])(state)
+        assert state.processed_data["item"].tolist() == [
+            "qa::easy::a",
+            "qa::easy::a",
+            "qa::b",
+        ]
+
+    def test_distinct_input_tuples_must_not_share_an_id(self):
+        df = pd.DataFrame(
+            {
+                "dataset": ["qa::easy", "qa"],
+                "task": ["a", "easy::a"],
+                "item": ["x", "y"],
+            }
+        )
+        state = AnalysisState(data=df, processed_data=df.copy())
+        with pytest.raises(
+            ValueError, match="distinct combinations of strings produce the same ID"
+        ):
+            combine_columns(new_column="item", columns=["dataset", "task"])(state)
+        pd.testing.assert_frame_equal(state.processed_data, df)
+
     def test_missing_column_raises(self):
         df = pd.DataFrame({"dataset": ["a"]})
         state = AnalysisState(data=df, processed_data=df.copy())

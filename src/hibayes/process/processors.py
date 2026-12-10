@@ -588,6 +588,8 @@ def combine_columns(
     ``combine_columns: {new_column: item, columns: [dataset, task]}`` gives
     ids like ``"boolq::17"``.
 
+    The separator must distinguish combinations of values after conversion to strings.
+
     Args:
         new_column: Name of the column to create (overwritten if it exists).
         columns: Columns to join, in order.
@@ -611,7 +613,14 @@ def combine_columns(
                 "would be joined as the string 'nan'. Drop or fill them first "
                 "(e.g. with drop_rows_with_missing_features)."
             )
-        data[new_column] = data[columns].astype(str).agg(separator.join, axis=1)
+        parts = data[columns].astype(str)
+        combined = parts.agg(separator.join, axis=1)
+        if not parts.empty and combined.nunique() < len(parts.drop_duplicates()):
+            raise ValueError(
+                "combine_columns: distinct combinations of strings produce the same ID. "
+                f"Choose a separator other than {separator!r} that distinguishes {columns}."
+            )
+        data[new_column] = combined
         state.processed_data = data
         if display:
             display.logger.info(
