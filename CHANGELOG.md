@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.2](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.1...v1.0.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **config:** reject unknown and mistyped config keys ([#117](https://github.com/UKGovernmentBEIS/hibayes/issues/117)) ([553790b](https://github.com/UKGovernmentBEIS/hibayes/commit/553790b9e189779d68a3c943ba59a407f13ee58c))
+* **diagnostics:** cache the model summary at full precision ([5ba1c38](https://github.com/UKGovernmentBEIS/hibayes/commit/5ba1c389fd9f27255ed59d5bc8a2b2813f779de0))
+* **process:** preserve float dtype when standardising integer features ([#119](https://github.com/UKGovernmentBEIS/hibayes/issues/119)) ([3bb6b7d](https://github.com/UKGovernmentBEIS/hibayes/commit/3bb6b7dbf538b5584136e367642f21831ebb2d51))
+* **process:** reject ambiguous composite item ids ([#122](https://github.com/UKGovernmentBEIS/hibayes/issues/122)) ([d1a5f79](https://github.com/UKGovernmentBEIS/hibayes/commit/d1a5f79cdc4a815c1175e71689f983d50c5df850))
+* **state:** detect inference data changes by content in incremental saves ([#109](https://github.com/UKGovernmentBEIS/hibayes/issues/109)) ([#115](https://github.com/UKGovernmentBEIS/hibayes/issues/115)) ([87cc231](https://github.com/UKGovernmentBEIS/hibayes/commit/87cc231e4d3247d8c656eacecc0ed2f8198be819))
+* **state:** keep lazy inference data intact across saves and skip unchanged outputs ([#110](https://github.com/UKGovernmentBEIS/hibayes/issues/110), [#112](https://github.com/UKGovernmentBEIS/hibayes/issues/112)) ([#116](https://github.com/UKGovernmentBEIS/hibayes/issues/116)) ([e41e0a2](https://github.com/UKGovernmentBEIS/hibayes/commit/e41e0a29590f0b64677ad418cd4d7824f61eaf7c))
+
 ## [1.0.1](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.0...v1.0.1) (2026-12-01)
 
 
