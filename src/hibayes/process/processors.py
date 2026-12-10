@@ -615,9 +615,21 @@ def combine_columns(
             )
         parts = data[columns].astype(str)
         combined = parts.agg(separator.join, axis=1)
-        if not parts.empty and combined.nunique() < len(parts.drop_duplicates()):
+        first_seen = ~parts.duplicated().to_numpy()
+        unique_parts = parts[first_seen]
+        unique_ids = combined[first_seen]
+        clashing = unique_ids.duplicated(keep=False).to_numpy()
+        if clashing.any():
+            clash_id = unique_ids[clashing].iloc[0]
+            first, second = (
+                tuple(row)
+                for row in unique_parts[(unique_ids == clash_id).to_numpy()]
+                .head(2)
+                .itertuples(index=False, name=None)
+            )
             raise ValueError(
                 "combine_columns: distinct combinations of strings produce the same ID. "
+                f"For example {first} and {second} both give {clash_id!r}. "
                 f"Choose a separator other than {separator!r} that distinguishes {columns}."
             )
         data[new_column] = combined

@@ -166,8 +166,12 @@ class TestCombineColumns:
         state = AnalysisState(data=df, processed_data=df.copy())
         with pytest.raises(
             ValueError, match="distinct combinations of strings produce the same ID"
-        ):
+        ) as excinfo:
             combine_columns(new_column="item", columns=["dataset", "task"])(state)
+        message = str(excinfo.value)
+        assert "('qa::easy', 'a')" in message
+        assert "('qa', 'easy::a')" in message
+        assert "'qa::easy::a'" in message
         pd.testing.assert_frame_equal(state.processed_data, df)
 
     def test_missing_column_raises(self):
