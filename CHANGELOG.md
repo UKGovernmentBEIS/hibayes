@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.2...v1.0.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **state:** release open file handles before replacing saved netCDF files ([#124](https://github.com/UKGovernmentBEIS/hibayes/issues/124)) ([acf3bda](https://github.com/UKGovernmentBEIS/hibayes/commit/acf3bdafd6f8325b4873330c76ee75b879ab5a12))
+
 ## [1.0.2](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.1...v1.0.2) (2026-12-10)
 
 
