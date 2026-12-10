@@ -758,6 +758,9 @@ WRITABLE_UNSUPPORTED_ARRAYS = {
     "object_none": np.array([None, None, None], dtype=object),
     "object_bytes": np.array([b"a", b"b", b"c"], dtype=object),
 }
+if np.dtype(np.longdouble) == np.dtype(np.float64):
+    # e.g. Apple Silicon: longdouble is plain float64 there, and supported
+    del WRITABLE_UNSUPPORTED_ARRAYS["longdouble"]
 
 
 @pytest.mark.filterwarnings("ignore")

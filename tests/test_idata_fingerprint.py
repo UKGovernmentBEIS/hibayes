@@ -232,6 +232,9 @@ UNSUPPORTED_ARRAYS = {
     "object_bytes": np.array([b"a", b"b"], dtype=object),
     "object_mixed": np.array(["a", 1, None], dtype=object),
 }
+if np.dtype(np.longdouble) == np.dtype(np.float64):
+    # e.g. Apple Silicon: longdouble is plain float64 there, and supported
+    del UNSUPPORTED_ARRAYS["longdouble"]
 
 
 @pytest.mark.parametrize("name", sorted(UNSUPPORTED_ARRAYS))
