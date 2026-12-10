@@ -3,16 +3,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import (
-    TYPE_CHECKING,
     Any,
     Callable,
     Dict,
+    Hashable,
     Iterable,
     List,
     Optional,
+    TYPE_CHECKING,
     Tuple,
 )
 
@@ -44,6 +46,11 @@ try:  # xarray internals, used only to recognise untransformed lazy variables
     )
 except ImportError:  # pragma: no cover - every lazy variable is then loaded
     BackendArray = CopyOnWriteArray = LazilyIndexedArray = MemoryCachedArray = None  # type: ignore[assignment,misc]
+
+try:  # xarray's cache of open files, used only to release handles on a file
+    from xarray.backends.file_manager import FILE_CACHE as _XARRAY_FILE_CACHE
+except ImportError:  # pragma: no cover - handles are then left as they are
+    _XARRAY_FILE_CACHE = None  # type: ignore[assignment]
 
 from .model import Model, ModelConfig
 from .platform import PlatformConfig
@@ -77,8 +84,12 @@ def _load_json(fname: Path) -> Dict[str, Any]:
         return json.load(fp)
 
 
-def _reads_file_unchanged(var: Any) -> bool:
+def _reads_file_unchanged(var: Any, name: Hashable | None = None) -> bool:
     """True only if ``var`` is provably a plain, untransformed lazy read of a file.
+
+    With ``name``, the variable must also read the file variable of that name:
+    a lazy variable stored under another name (e.g. two variables swapped with
+    ``assign``) would read someone else's values from the rewritten file.
 
     A variable opened from a netCDF file holds a chain of xarray wrappers ending
     in the backend array. It is "unchanged" when every lazy index in that chain
@@ -91,7 +102,7 @@ def _reads_file_unchanged(var: Any) -> bool:
         data = var._data
         for _ in range(32):
             if isinstance(data, BackendArray):
-                return True
+                return name is None or getattr(data, "variable_name", None) == name
             kind = type(data)
             if kind is LazilyIndexedArray:
                 if not all(
@@ -129,7 +140,7 @@ def _load_transformed_lazy(datasets: Iterable[Dataset], target: Path) -> None:
         return
     target = _resolved(target)
     for ds in datasets:
-        for var in ds.variables.values():
+        for name, var in ds.variables.items():
             try:
                 if var._in_memory:
                     continue
@@ -141,8 +152,40 @@ def _load_transformed_lazy(datasets: Iterable[Dataset], target: Path) -> None:
                     continue
             except (TypeError, ValueError, OSError):
                 pass
-            if not _reads_file_unchanged(var):
+            if not _reads_file_unchanged(var, name):
                 var.load()
+
+
+def _release_file_handles(target: Path) -> None:
+    """Close the handles xarray holds open on ``target`` before it is replaced.
+
+    xarray keeps the files behind lazily loaded data open in a cache, and
+    recent versions share one handle between everything in the process that
+    reads the same path. A handle left open across ``replace`` keeps pointing
+    at the old file, so a later ``load`` or ``open_dataset`` of the path would
+    read the contents from before the save.
+
+    Dropping a file from the cache is what xarray itself does when the cache
+    is full: lazy data reopens the path the next time it is read. Untransformed
+    lazy variables then read the same values from the new file; transformed
+    ones were loaded by `_load_transformed_lazy`. The cache is an xarray
+    internal, so any surprise here leaves the handles alone.
+    """
+    if _XARRAY_FILE_CACHE is None:
+        return
+    try:
+        target = _resolved(target)
+        for key in list(_XARRAY_FILE_CACHE):
+            # key is (opener, args, mode, kwargs, manager_id); the path is in args
+            if any(
+                isinstance(arg, (str, os.PathLike)) and _resolved(Path(arg)) == target
+                for arg in key[1]
+            ):
+                handle = _XARRAY_FILE_CACHE.pop(key, None)
+                if handle is not None:
+                    handle.close()
+    except Exception:
+        logger.debug("Could not release open handles on %s", target, exc_info=True)
 
 
 def _idata_datasets(idata: InferenceData) -> List[Dataset]:
@@ -581,6 +624,7 @@ class ModelAnalysisState:
                     )  # arviz lazily load the inf data so it remains open. This seems to be the best approach to saving the file
                     _load_transformed_lazy([obj], target)
                     obj.to_netcdf(tmp)
+                    _release_file_handles(target)
                     tmp.replace(target)
 
         wrote_inference_data = self._save_inference_data(path, incremental)
@@ -653,6 +697,7 @@ class ModelAnalysisState:
             # been written, nothing may claim to describe the file on disk.
             self._idata_baseline = None
             _remove_sidecar(sidecar)
+            _release_file_handles(target)
             tmp.replace(target)
         except BaseException:
             _unlink_quietly(tmp)

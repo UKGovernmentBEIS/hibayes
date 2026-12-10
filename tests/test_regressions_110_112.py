@@ -282,3 +282,60 @@ def test_lazy_diagnostics_dataset_survives_saves(tmp_path):
         )
     with xr.open_dataset(path / "diagnostics" / "inference_data_ds.nc") as ds:
         np.testing.assert_array_equal(ds["v"].values, np.arange(6.0)[::-1])
+
+
+MU = np.arange(12.0).reshape(2, 6)
+SIGMA = MU + 100
+
+
+def _two_variable_state() -> ModelAnalysisState:
+    return _model_state(
+        az.from_dict(posterior={"mu": MU.copy(), "sigma": SIGMA.copy()})
+    )
+
+
+def test_reload_after_resave_reads_the_new_file(tmp_path):
+    """A state saved over the file it was loaded from reads back what was saved.
+
+    xarray keeps the file behind lazily loaded data open, and recent versions
+    share that handle with every later open of the same path. Left open across
+    the replace, it serves the old contents to the next load in this process.
+    """
+    path = tmp_path / "m"
+    _two_variable_state().save(path)
+    state = ModelAnalysisState.load(path)
+    # mu stays lazy, so the handle on the file stays open
+    state.inference_data.posterior = state.inference_data.posterior.drop_vars("sigma")
+
+    state.save(path, incremental=True)
+
+    reloaded = ModelAnalysisState.load(path)
+    assert "sigma" not in reloaded.inference_data.posterior
+    np.testing.assert_array_equal(reloaded.inference_data.posterior["mu"].values, MU)
+    # the state that was saved still reads its own data
+    np.testing.assert_array_equal(state.inference_data.posterior["mu"].values, MU)
+
+
+def test_lazy_variable_under_another_name_is_not_left_lazy(tmp_path):
+    """Swapped lazy variables must not read each other's values after a save."""
+    path = tmp_path / "m"
+    _two_variable_state().save(path)
+    state = ModelAnalysisState.load(path)
+    post = state.inference_data.posterior
+
+    assert _reads_file_unchanged(post.variables["mu"], "mu")
+    assert not _reads_file_unchanged(post.variables["mu"], "sigma")
+
+    state.inference_data.posterior = post.assign(
+        mu=post["sigma"].variable, sigma=post["mu"].variable
+    )
+    for _ in range(2):
+        state.save(path, incremental=True)
+        np.testing.assert_array_equal(
+            state.inference_data.posterior["mu"].values, SIGMA
+        )
+        np.testing.assert_array_equal(
+            state.inference_data.posterior["sigma"].values, MU
+        )
+    np.testing.assert_array_equal(_disk(path, "mu"), SIGMA)
+    np.testing.assert_array_equal(_disk(path, "sigma"), MU)
