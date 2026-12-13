@@ -6,6 +6,7 @@ from .plots import (
     pair_plot,
     trace_plot,
 )
+from .style import PlotStyle, use_style
 from .tables import (
     binomial_estimands_table,
     comparison_summary,
@@ -26,4 +27,6 @@ __all__ = [
     "binomial_estimands_table",
     "group_binomial_estimands",
     "comparison_summary",
+    "PlotStyle",
+    "use_style",
 ]

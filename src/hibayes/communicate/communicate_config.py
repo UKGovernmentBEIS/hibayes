@@ -7,6 +7,7 @@ from ..registry import RegistryInfo, _import_path, registry_get
 from ..utils import init_logger
 from ..utils.config import validate_config_keys
 from ._communicate import Communicator
+from .style import PlotStyle
 
 logger = init_logger()
 
@@ -26,6 +27,8 @@ class CommunicateConfig:
     enabled_communicators: List[Communicator] = field(
         default_factory=list,
     )
+    # look of every plot in this section; communicators can override it
+    style: PlotStyle = field(default_factory=PlotStyle)
 
     def __post_init__(self) -> None:
         """Set up default checks if none specified."""
@@ -50,10 +53,11 @@ class CommunicateConfig:
             config = {}
 
         # Validate config keys
-        allowed_keys = {"path", "communicators"}
+        allowed_keys = {"path", "communicators", "style"}
         validate_config_keys(config, allowed_keys, "CommunicateConfig")
 
         enabled_communicators = []
+        style = PlotStyle.from_config(config.get("style", None))
 
         # so custom communicators are registered and can be treated as default
         if custom_path := config.get("path", None):
@@ -88,4 +92,4 @@ class CommunicateConfig:
                 )
                 enabled_communicators.append(communicator(**communicate_config))
 
-        return cls(enabled_communicators=enabled_communicators)
+        return cls(enabled_communicators=enabled_communicators, style=style)

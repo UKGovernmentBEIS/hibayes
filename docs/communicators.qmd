@@ -10,13 +10,84 @@ Communicators help you _communicate_ your findings. They cover both tables and p
 
 | Communicator | Purpose | Key Parameters |
 |--------------|---------|----------------|
-| `forest_plot` | Forest plot of parameter estimates with credible intervals | `vars=None`, `vertical_line=None`, `best_model=True`, `transform=False` |
+| `forest_plot` | Forest plot of parameter estimates with credible intervals | `vars=None`, `vertical_line=None`, `best_model=True`, `transform=False`, plus [styling options](#styling-plots) |
 | `trace_plot` | MCMC trace plots to assess convergence and mixing | `vars=None`, `best_model=True`, `transform=False` |
 | `pair_plot` | Pairwise KDE plots showing parameter correlations | `vars=None`, `best_model=True` |
 | `model_comparison_plot` | Compares models using information criteria (LOO/WAIC) | Requires ≥2 fitted models |
 | `summary_table` | Statistical summary table of posterior parameters | `vars=None`, `best_model=True`, `round_to=2` |
 | `binomial_estimands_table` | Explicit probability-scale summaries for the two grouped binomial models | `best_model=False`, `credible_interval=0.95` |
 | `comparison_summary` | For `accuracy_comparison` fits: accuracies, accuracy difference with credible interval, P(compared model better) and P(practically equivalent), per fit, group and compared model | `credible_mass=0.95`, `practical_difference=0.01`, `best_model=False` |
+
+## Styling plots
+
+The four plot communicators share a set of options for how figures look and
+how they are saved. Set a `style` once for the whole `communicate` section,
+and override it for a single communicator where needed:
+
+```yaml
+communicate:
+  style:                      # applies to every plot, custom communicators included
+    theme: hibayes            # hibayes (default) | hibayes-dark | none
+    font_size: 12
+    formats: [png, pdf]       # save each figure as both
+  communicators:
+    - forest_plot:
+        vars: [grader_effects, LLM_effects]
+        combined: true
+        vertical_line: 0
+        title: Grader and LLM effects
+        xlabel: Effect (log-odds)
+        labels: {grader_effects: Grader, LLM_effects: LLM}
+        coord_labels: {grader: {gpt-4o-2024-08-06: GPT-4o}}
+        style: {palette: ["#6a4ce2"]}     # this plot only
+    - trace_plot: {style: none}           # plain matplotlib/ArviZ look
+```
+
+`style` keys (all optional; a bare string such as `style: hibayes-dark` is
+shorthand for `{theme: ...}`):
+
+| Key | Purpose | Default |
+|-----|---------|---------|
+| `theme` | Built-in look: `hibayes`, `hibayes-dark`, or `none` for unstyled matplotlib/ArviZ | `hibayes` |
+| `mpl_style` | matplotlib or ArviZ style sheet name(s), e.g. `arviz-whitegrid`, `ggplot`; applied on top of the theme | |
+| `palette` | List of colours for the series colour cycle | theme palette |
+| `font_size` | Base font size in points for ticks, labels and titles | sized from the figure |
+| `font_family` | Font family name(s) | sans-serif |
+| `rc` | Any other matplotlib rcParams, applied last, e.g. `{grid.alpha: 0.4}` | |
+| `dpi` | Resolution of saved raster figures | `300` |
+| `formats` | File formats saved for each figure, e.g. `[png, pdf, svg]` | `[png]` |
+
+Per-plot options on `forest_plot`, `trace_plot` and `pair_plot`:
+
+| Option | Purpose |
+|--------|---------|
+| `title`, `xlabel`, `ylabel` | Figure title and axis labels (`model_comparison_plot` too) |
+| `labels` | Rename variables for display: `{variable: display name}` |
+| `coord_labels` | Rename coordinate values: `{dimension: {value: display name}}` |
+| `figsize` | `[width, height]` in inches; `null` lets ArviZ size the figure from its content |
+| `vertical_line_kwargs` | `forest_plot` only: matplotlib line options for `vertical_line`, e.g. `{color: red}` |
+
+Anything else is still passed straight to the underlying ArviZ function, so
+`hdi_prob`, `colors`, `textsize` and so on keep working and take precedence
+over the style.
+
+A custom communicator picks up the section `style` without any code, because
+it runs inside it. To give it its own `style` argument as well, wrap the
+plotting in `use_style`:
+
+```python
+from hibayes.communicate import communicate, use_style
+
+@communicate
+def my_plot(style: dict | str | None = None):
+    def communicate(state, display=None):
+        with use_style(style):
+            fig, ax = plt.subplots()
+            ...
+            state.add_plot(fig, "my_plot")   # saved with the style's dpi and formats
+        return state, "pass"
+    return communicate
+```
 
 ## Binomial estimands
 

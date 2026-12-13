@@ -955,7 +955,7 @@ class TestAnalysisStateSave:
             seen["text"] = seen["log_file"].read_text()
             return state, "pass"
 
-        config = MagicMock(enabled_communicators=[communicator])
+        config = MagicMock(enabled_communicators=[communicator], style=None)
         with file_logging(tmp_path, "test") as log_file:
             seen["log_file"] = log_file
             communicate(
