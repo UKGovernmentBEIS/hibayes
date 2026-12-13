@@ -217,6 +217,7 @@ Registered names, verified against source. Configure any of them with kwargs usi
 | `three_level_group_binomial`(`_exponential`) | 3-level nesting (group → subgroup → subsubgroup) | analogous per-level priors |
 | `linear_group_binomial` | non-hierarchical binomial regression, fixed effects | `main_effects`, `interactions` (**list of pairs**), `effect_coding_for_main_effects`, `prior_*` |
 | `ordered_logistic_model` | ordinal outcomes (e.g. 0–10 judge ratings) via ordered cutpoints | `main_effects`, `continuous_effects`, `interactions`, `num_classes`, cutpoint priors, `effect_coding_for_main_effects` |
+| `accuracy_comparison` | several AI models on the **same items**: reference `baseline`, a `difference` per other model, shared item-difficulty offset (paired); Bernoulli per answer or Binomial on counts | `model_column`, `item_column` (`null` = unpaired), `group_column`, `prior_*`; pair with `comparison_summary` and `agreement_check` |
 
 Per-model `config` also takes: `tag` (unique label when fitting the same model twice), `fit` (see below), `link_function` (`logit` default; `identity`/`probit`/`cloglog`), `main_effect_params` (which params default plots show). **Any other key is forwarded as a kwarg to the model-builder function** — that's how `main_effects` and `prior_*` reach the model, and also why a typo'd prior name errors as an unexpected-keyword TypeError at build time rather than a config validation message.
 
