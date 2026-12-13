@@ -374,6 +374,14 @@ class ModelAnalysisState:
         return self._model
 
     @property
+    def story(self) -> str | None:
+        """The model's story: the data generating process it assumes.
+
+        Set with ``@model(story="...")``; None if the model has none.
+        """
+        return getattr(self.model, "story", None)
+
+    @property
     def model_config(self) -> "ModelConfig":
         """Get the model configuration."""
         return self._model_config
@@ -608,6 +616,7 @@ class ModelAnalysisState:
         _dump_json(
             {
                 "is_fitted": self.is_fitted,
+                "story": self.story,
                 "log_file": self.log_file,
             },
             path / "metadata.json",

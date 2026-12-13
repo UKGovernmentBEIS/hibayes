@@ -9,7 +9,21 @@ from hibayes.model.utils import create_interaction_effects
 from hibayes.process import Features
 
 
-@model
+@model(
+    story="""
+    1. Each grader type (e.g. human, LLM judge) has its own typical leniency
+       and its own spread of leniency among its graders.
+    2. Each grader's leniency is drawn from a normal distribution with its
+       type's mean and spread. Graders are exchangeable within a type.
+    3. Each graded response has an unobserved continuous score: an intercept,
+       plus the grader's leniency, plus an additive effect of each other
+       predictor (and requested interaction), plus logistic noise.
+    4. Ordered cutpoints, the same for every grader, slice that score into the
+       rubric's categories. Graders differ by shifting the latent score, not
+       by using the rubric's thresholds differently.
+    5. Given grader and predictors, scores are independent.
+    """
+)
 def hierarchical_ordered_logistic_model(
     main_effects: Optional[List[str]] = None,
     interactions: Optional[List[tuple]] = None,
@@ -151,7 +165,7 @@ def hierarchical_ordered_logistic_model(
                         [
                             jnp.array([0.0]),  # Reference category
                             numpyro.sample(
-                                f"{effect}_effects_raw", 
+                                f"{effect}_effects_raw",
                                 prior_main_effect.expand([n_levels - 1]),
                             ),
                         ]
@@ -219,7 +233,20 @@ def hierarchical_ordered_logistic_model(
     return model
 
 
-@model
+@model(
+    story="""
+    1. Each observation is one grader choosing between a pair of LLM
+       responses; the outcome is which one was preferred.
+    2. The log-odds of the outcome is an intercept plus an additive effect of
+       each categorical predictor (the LLM pair, the grader, ...) and of each
+       requested interaction. Levels of a predictor are not pooled.
+    3. If ``length_diff`` is used, the log-odds changes linearly with the
+       length difference between the two responses. Each grader has its own
+       slope, drawn from a normal distribution shared by all graders, so
+       graders are exchangeable in how much length sways them.
+    4. Given grader, pair and predictors, choices are independent.
+    """
+)
 def pairwise_logistic_model(
     main_effects: Optional[List[str]] = None,
     interactions: Optional[List[Tuple[str, str]]] = None,
@@ -325,7 +352,8 @@ def pairwise_logistic_model(
                     [
                         jnp.array([0.0]),  # Reference category
                         numpyro.sample(
-                            f"{effect}_effects_raw", prior_main.expand([n_levels - 1]),
+                            f"{effect}_effects_raw",
+                            prior_main.expand([n_levels - 1]),
                         ),
                     ]
                 )

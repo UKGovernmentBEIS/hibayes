@@ -433,6 +433,11 @@ def model(
 
             display.set_active_model(model_analysis_state.model_name)
             display.update_header(f"Running model {model_analysis_state.model_name}")
+            if model_analysis_state.story:
+                display.logger.info(
+                    f"Model story for {model_analysis_state.model_name}:\n"
+                    f"{model_analysis_state.story}"
+                )
             # checks before fitting e.g. prior predictive checks
             model_checks(
                 model_analysis_state=model_analysis_state,

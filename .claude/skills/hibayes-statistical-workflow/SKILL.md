@@ -2,7 +2,9 @@
 name: hibayes-statistical-workflow
 description: >-
   Use whenever making STATISTICAL decisions in a HiBayES analysis: choosing a
-  model/likelihood, setting or justifying priors, interpreting prior/posterior
+  model/likelihood, reading or writing a model's story (the data generating
+  process it assumes) and agreeing it with the user, setting or justifying
+  priors, interpreting prior/posterior
   predictive checks, diagnosing bad MCMC fits (divergences, R-hat, low ESS,
   BFMI), comparing models with WAIC/LOO, or writing up results. Encodes the
   principled Bayesian workflow applied to AI-eval data, and carries a
@@ -22,7 +24,7 @@ Mechanics of configs, CLIs, and registries live in the **`running-hibayes`** ski
 ## The loop
 
 1. **State the estimand.** Write one sentence before touching config: *"the difference in P(solve) between model A and B, averaged over task groups"*, *"the grader × generator interaction on the latent rating scale"*. Every later choice (grouping columns, effects, plots) is derived from this sentence. **If the question is too vague to yield that sentence, stop and ask** — see below.
-2. **Think generatively.** How did each row come to be? Which sources of variation intervene between "model capability" and "score in the log" — task difficulty, grader identity, epoch repeats, prompt template? Each named source becomes a candidate effect or hierarchy level; anything that repeats across rows (same task scored 5 epochs) is non-independence the model must absorb, not ignore.
+2. **Think generatively.** How did each row come to be? Which sources of variation intervene between "model capability" and "score in the log" — task difficulty, grader identity, epoch repeats, prompt template? Each named source becomes a candidate effect or hierarchy level; anything that repeats across rows (same task scored 5 epochs) is non-independence the model must absorb, not ignore. Write the answer down as a **model story** and agree it with the user before fitting — see "The model story" below.
 3. **Choose the likelihood from the data type** (table below) — never from convenience.
 4. **Prior predictive check** — simulate from the priors alone and look at the implied data. Mandatory, cheap, catches most disasters. Details below.
 5. **Fit the simplest defensible model first**, then add structure one step at a time (an effect, an interaction, a hierarchy level), tagging each variant so all fits survive side by side.
@@ -32,6 +34,27 @@ Mechanics of configs, CLIs, and registries live in the **`running-hibayes`** ski
 9. **Report full posteriors on an interpretable scale**, with uncertainty attached.
 
 Steps 4–8 are literally hibayes checkers and communicators; the loop is one config with several tagged models plus an honest `check` section.
+
+## The model story: agree the data generating process before fitting
+
+Every hibayes model carries a **story**: a short numbered list, in plain language, of how the model assumes the data came about (population, then groups, then observations), with each assumption stated outright. It is the hypothesised data generating process. The posterior is only ever an answer *conditional on that story being close enough to true*, so the story is the thing you and the user have to agree on — not the model name, and not the YAML.
+
+**How to use it, in order:**
+
+1. **Write the story of the user's data first, in their terms, before picking a model.** "Each benchmark has its own pass rate; benchmarks are a sample of the kind of task we care about; each question is attempted once and questions within a benchmark are interchangeable." Use their group names and their numbers. If you cannot write it, you do not yet understand the data well enough to model it — ask.
+2. **Read the candidate model's story and compare the two statement by statement.** `print(<model>.story)` for built-ins (mechanics in `running-hibayes`). Every statement is an assumption the user is signing up to. The usual mismatches:
+   - *"Every trial is independent"* — but the data have several epochs per task, or several questions per passage.
+   - *"Groups are exchangeable"* — but the groups are four named benchmarks that matter in their own right, or one of them is known in advance to be different.
+   - *"Predictors shift the score but never move the cutpoints"* — but one grader plausibly uses the rubric differently, not just more leniently.
+   - *A "use when" condition that does not hold* — for example a tight pooling prior with only tens of trials per group.
+3. **Show the story to the user and ask which statements they do not believe.** This is the most useful question in the whole workflow, and one a non-Bayesian can answer well: they know their eval. Do not paraphrase it into jargon. A statement they reject is a modelling decision: change the aggregation, add a level or an effect, or switch model.
+4. **Treat competing models as competing stories.** When you fit tagged variants, be able to say in one sentence which statement differs ("the paired model adds: both models face the same item difficulty"). LOO/WAIC then compares how well each story predicts; it does not tell you which is true.
+5. **When a check fails, ask which statement failed.** A posterior predictive plot that misses the pile-up of all-pass and all-fail tasks is evidence against "every attempt at a task has the group's probability", which points to a Beta-Binomial or a task level. Divergences with two groups are evidence that "the spread between groups is learned from the data" cannot be delivered by two groups.
+6. **Report the story with the result.** State it next to the estimate (it is on `ModelAnalysisState.story` and in each model's `metadata.json`), and say which statements the conclusion leans on most.
+
+**What a story is not.** It is a hypothesis, not a description of reality; no eval satisfies it exactly, and the question is whether the departures matter for the estimand. It describes structure, not numbers: priors are mentioned only when one encodes a substantive assumption. And it is descriptive unless it says otherwise — if the user wants a causal reading ("the system prompt *raises* the score"), that is a stronger claim the model alone does not justify, and the story should say what is being assumed to license it.
+
+**A story you can simulate from is a story you can test.** The standard for completeness is that someone could generate fake data from it. Do that for any custom model: simulate from the story with known parameters, fit, and check the parameters come back.
 
 ## When the question is too vague to model: ask
 
@@ -195,13 +218,13 @@ Never report estimates from a fit with failing convergence checks, and never "fi
 
 ## Custom models: the same discipline applies
 
-When the built-ins don't fit the generative story, write a NumPyro model (mechanics in `running-hibayes`), and inherit the house style: **non-centered hierarchies** (`z ~ Normal(0,1)`, `effect = mu + sigma * z`), **explicit weakly-regularizing priors as builder kwargs** (so the config can sweep them), `numpyro.deterministic` for every quantity you'll plot, `check_features` up front. Then run it through the *entire* loop — prior predictive first, parameter recovery on simulated data, full diagnostics — before believing anything it says about real data.
+When the built-ins don't fit the generative story, write a NumPyro model (mechanics in `running-hibayes`). **Write its story first and get the user to agree it, then write code that matches it line for line**: each statement should correspond to a `numpyro.sample` site and each site to a statement, and the story goes in `@model(story="...")`. Inherit the house style: **non-centered hierarchies** (`z ~ Normal(0,1)`, `effect = mu + sigma * z`), **explicit weakly-regularizing priors as builder kwargs** (so the config can sweep them), `numpyro.deterministic` for every quantity you'll plot, `check_features` up front. Then run it through the *entire* loop — prior predictive first, parameter recovery on simulated data, full diagnostics — before believing anything it says about real data.
 
 ## Pre-report checklist
 
 Before presenting results, confirm — and if any box fails, that's the finding to report first:
 
-- [ ] Estimand stated — confirmed with the user, or chosen under explicit license and flagged as chosen; model structure follows from a generative story (not from "it's the default")
+- [ ] Estimand stated — confirmed with the user, or chosen under explicit license and flagged as chosen; model structure follows from a generative story (not from "it's the default"), and the user has read the chosen model's story and accepted, or knowingly waived, each statement
 - [ ] Ordinal outcomes got cutpoints; the pooling choice (flat or hierarchical) is stated with its reason, and repeated measurements are aggregated or modelled either way
 - [ ] Prior predictive plot inspected and priors adjusted/justified; sensitivity checked if conclusions are close
 - [ ] Zero divergences; R-hat, ESS, BFMI pass; traces inspected

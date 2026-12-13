@@ -12,6 +12,7 @@ import yaml
 
 from hibayes.analysis_state import ModelAnalysisState
 from hibayes.model import (
+    MissingModelStoryWarning,
     Model,
     ModelConfig,
     ModelsToRunConfig,
@@ -2030,8 +2031,9 @@ class TestOrderedLogContinuousEffects:
             num_classes=5,
         )
 
+        # three graders: two free slope departures, the third makes them sum to zero
         mock_sample = self._create_mock_sample(
-            grader_response_length_effects=jnp.array([0.05, 0.1, 0.15])
+            grader_response_length_effects_constrained=jnp.array([0.05, 0.1])
         )
 
         with (
@@ -2099,3 +2101,124 @@ class TestOrderedLogContinuousEffects:
                 continuous_effects=["grader"],
                 num_classes=5,
             )
+
+
+class TestModelStory:
+    """`@model(story=...)`: the data generating process a model assumes."""
+
+    BUILT_IN = [
+        "simplified_group_binomial_exponential",
+        "two_level_group_binomial",
+        "three_level_group_binomial",
+        "three_level_group_binomial_exponential",
+        "ordered_logistic_model",
+        "linear_group_binomial",
+        "accuracy_comparison",
+    ]
+
+    @pytest.mark.parametrize("name", BUILT_IN)
+    def test_built_in_models_have_a_story(self, name):
+        builder = registry_get(RegistryInfo(type="model", name=name))
+        assert isinstance(builder.story, str) and builder.story.strip()
+        assert builder().story == builder.story
+        assert registry_info(builder).metadata["story"] == builder.story
+
+    def test_importing_built_in_models_does_not_warn(self):
+        import importlib
+        import warnings
+
+        import hibayes.model.models as models
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", MissingModelStoryWarning)
+            importlib.reload(models)
+
+    def test_story_is_dedented_and_kept_on_builder_and_model(self):
+        @model(
+            story="""
+            1. First.
+               Continued.
+            2. Second.
+            """
+        )
+        def storied_model() -> Model:
+            def model_fn(features: Features) -> None:
+                pass
+
+            return model_fn
+
+        expected = "1. First.\n   Continued.\n2. Second."
+        assert storied_model.story == expected
+        assert storied_model().story == expected
+        assert storied_model.__name__ == "storied_model"
+        assert registry_info(storied_model).name == "storied_model"
+
+    @pytest.mark.parametrize("story", [None, "", "   \n "])
+    def test_missing_story_warns_but_registers(self, story):
+        def unstoried_model() -> Model:
+            def model_fn(features: Features) -> None:
+                pass
+
+            return model_fn
+
+        with pytest.warns(MissingModelStoryWarning, match="unstoried_model"):
+            builder = (
+                model(unstoried_model)
+                if story is None
+                else model(story=story)(unstoried_model)
+            )
+
+        assert builder.story is None
+        assert builder().story is None
+        assert registry_get(RegistryInfo(type="model", name="unstoried_model"))
+
+    def test_bare_decorator_warning_points_at_the_model(self):
+        with pytest.warns(MissingModelStoryWarning) as record:
+
+            @model
+            def bare_model() -> Model:
+                def model_fn(features: Features) -> None:
+                    pass
+
+                return model_fn
+
+        assert record[0].filename == __file__
+
+    def test_story_must_be_a_keyword_str(self):
+        with pytest.raises(TypeError, match="keyword"):
+            model("a story passed positionally")
+        with pytest.raises(TypeError, match="str"):
+            model(story=3)(lambda: None)
+
+    def test_story_kept_alongside_coords_and_dims(self):
+        @model(story="A story.")
+        def storied_with_dims() -> Model:
+            def model_fn(features: Features) -> None:
+                pass
+
+            model_fn.coords_and_dims = lambda coords, dims: (coords, dims)
+            return model_fn
+
+        built = storied_with_dims()
+        assert built.story == "A story."
+        assert callable(built.coords_and_dims)
+
+    def test_state_exposes_and_saves_story(self, tmp_path):
+        from hibayes.model.models import two_level_group_binomial
+
+        state = ModelAnalysisState(
+            model=two_level_group_binomial(), model_config=ModelConfig()
+        )
+        assert state.story == two_level_group_binomial.story
+
+        state.save(tmp_path)
+        saved = json.loads((tmp_path / "metadata.json").read_text())
+        assert saved["story"] == two_level_group_binomial.story
+        assert ModelAnalysisState.load(tmp_path).story == state.story
+
+    def test_state_story_is_none_for_plain_callable(self):
+        def plain(features):
+            pass
+
+        state = ModelAnalysisState(model=plain, model_config=ModelConfig())
+        assert state.story is None

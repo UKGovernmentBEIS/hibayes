@@ -44,7 +44,7 @@ A teaching reference for explaining HiBayES analyses to someone who is a compete
 
 **When flat is the better answer.** Hierarchy earns its place when there are many groups, some of them small, and you care about the population they're drawn from. It's the wrong tool when the levels *are* the question — comparing three named models, two graders, treatment vs control. Those aren't a sample from a population of models, and shrinking them toward each other pulls on precisely the contrast being asked about; with only a few levels the between-group variance is barely identifiable anyway, which shows up as divergences or a `sigma_group` posterior that won't settle. A flat fixed-effects fit is then simpler, better identified, and more honest. Worth saying out loud to users, who often assume "hierarchical" means "more rigorous".
 
-**In hibayes.** Hierarchical: `two_level_group_binomial` and friends — `mu_overall` is the population mean, `sigma_group` the learned spread, `group_effects` the per-group deviations, `prior_sigma_group_scale` your scepticism about large spread. Flat: `linear_group_binomial` (or `ordered_logistic_model`) with `main_effects`, where each level's coefficient stands on its own data.
+**In hibayes.** Hierarchical: `two_level_group_binomial` and friends — `overall_mean` is the population location (log-odds), `sigma_group` the learned spread, `group_effects` the per-group deviations, `prior_sigma_group_scale` your scepticism about large spread. Flat: `linear_group_binomial` (or `ordered_logistic_model`) with `main_effects`, where each level's coefficient stands on its own data.
 
 **Trap.** Whichever you pick, the grouping in the model has to match the grouping in the data-generating story. If your rows are per-sample scores with 5 epochs per task and you don't aggregate (`groupby`) or model the repetition, the model treats 5 correlated observations as 5 independent ones and your intervals come out too narrow (see pseudo-replication, below). Dropping the hierarchy does not excuse you from that.
 
@@ -107,6 +107,16 @@ A teaching reference for explaining HiBayES analyses to someone who is a compete
 **In hibayes.** `effect_coding_for_main_effects` in `extract_features` and in model configs; `reference_categories` picks the dummy-coding baseline (default: alphabetically first).
 
 **Trap.** Not saying which one you used in the write-up. Always state the coding scheme alongside the numbers.
+
+## The model story (the hypothesised data generating process)
+
+**One-liner.** A model is a claim about how the data came to exist; the story is that claim written so you can read it and disagree with it.
+
+**Intuition.** Imagine having to fake the dataset from scratch. You would pick an overall pass rate, then give each benchmark its own rate near it, then flip a coin for each question using its benchmark's rate. That recipe *is* the model. Fitting runs the recipe backwards: given the coin flips that actually happened, which rates could have produced them? So every number that comes out is "if the recipe is roughly right, then...". Reading the recipe is how you find out whether you believe the "if" — and you, not the statistician, know whether your questions are really interchangeable or whether five of them share a passage.
+
+**In hibayes.** Each model has a `.story`: a numbered list in generative order with the assumptions spelled out ("groups are exchangeable", "every trial in a group has the same probability"), often ending with when the model is appropriate. It is logged when the model runs and saved with the results.
+
+**Trap.** Treating the story as a formality to skim. The statement you skimmed past ("trials are independent") is usually the one your data violates, and the symptom is intervals that are too narrow. The opposite trap is rejecting a model because no statement is literally true: none ever is, and the question is whether the departure changes the answer you care about.
 
 ## Pseudo-replication and exchangeability
 

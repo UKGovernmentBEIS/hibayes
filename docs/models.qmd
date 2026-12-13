@@ -19,7 +19,16 @@ import jax.numpy as jnp
 import jax
 
 
-@model
+@model(
+    story="""
+    1. There is one overall log-odds of success.
+    2. Each group has its own log-odds, drawn from a normal distribution
+       around the overall value. Groups are exchangeable, and how much they
+       differ is learned from the data.
+    3. Every trial in a group is an independent success or failure with that
+       group's probability, so each success count is Binomial.
+    """ # <6>
+)
 def my_custom_model(
     prior_mu_loc: float = 0.0, # <1>
     prior_mu_scale: float = 1.0,
@@ -64,6 +73,43 @@ def my_custom_model(
 3. Use `check_features` to validate that required features are present, providing helpful error messages.
 4. Use `numpyro.deterministic` to track derived quantities for posterior analysis.
 5. The observed data must be named `"obs"` - this is enforced by the `@model` decorator.
+6. The model's story: the data generating process it assumes. See [Model stories](#model-stories).
+
+## Model stories
+
+Every model should say, in plain language, how it assumes the data came about. Pass this to the decorator as `@model(story="...")`. Writing it is the point: it is where you notice that you have assumed tasks are interchangeable, or that repeated answers to one question are independent.
+
+There is no formal standard for a story. The convention hibayes follows is the "data story" from McElreath's *Statistical Rethinking* (ch. 2):
+
+- **A short numbered list of statements**, one per modelling decision.
+- **In generative order**: start with what is common to everything (an overall rate), then how groups arise from it, then how each observation arises from its group. This is the order in which you would simulate the data.
+- **Complete enough to simulate from.** If a reader could not write a simulation from the story, something is missing. This is also the test of whether the story and the code agree: each statement should correspond to a `numpyro.sample` line, and each `numpyro.sample` line to a statement.
+- **Assumptions stated outright**, in terms of the data: "tasks are exchangeable", "every trial in a group has the same probability of success", "a model's advantage is the same on easy and hard items".
+- **About structure, not numbers.** Prior values live in the config; mention a prior only when it encodes a substantive assumption, such as a tight prior that pools groups strongly.
+- **Descriptive or causal, but say which.** A story may only describe associations. If you intend a causal reading ("the system prompt changes the score"), say so, because that is a stronger claim that the model alone does not justify.
+
+The story is a plain string, so none of this is enforced. It is:
+
+- available as `.story` on the builder and on the model it returns, and as `ModelAnalysisState.story`, e.g. to put in a figure caption or a report;
+- logged when the model is run;
+- saved in each model's `metadata.json` in the analysis state.
+
+All built-in models have a story:
+
+```python
+from hibayes.model.models import two_level_group_binomial
+
+print(two_level_group_binomial.story)
+```
+
+A model registered with a bare `@model` still works, but emits a `MissingModelStoryWarning`. To silence it for models you cannot edit:
+
+```python
+import warnings
+from hibayes.model import MissingModelStoryWarning
+
+warnings.simplefilter("ignore", MissingModelStoryWarning)
+```
 
 ## Built-in models
 
@@ -73,7 +119,7 @@ These models are designed for aggregated binomial data (success counts out of to
 
 **`simplified_group_binomial_exponential`** - A two-level hierarchical model with an exponential prior on group standard deviation. Allows more group heterogeneity than the default two-level model, making population inference especially sensitive to priors when groups are few.
 
-**`two_level_group_binomial`** - The package default. Uses half-normal priors on scale components and a non-centered parameterization. Its default `HalfNormal(0.1)` group standard deviation strongly favors similar groups; this is a substantive pooling assumption.
+**`two_level_group_binomial`** - The package default. One overall mean and one group standard deviation with a `HalfNormal(1)` prior, in a non-centered parameterization. The HiBayES paper used `HalfNormal(0.1)`, which says groups are nearly identical: hundreds of trials per group override it, but with tens of trials per group it pools groups almost completely (groups observed at 20% and 93% are all estimated near 60%). The paper also drew the overall mean around a higher-level location; with a single draw that level is not identified and causes divergences, so it is omitted by default. To reproduce the paper exactly set `prior_sigma_group_scale: 0.1` and `prior_sigma_overall_scale: 0.5`.
 
 **`three_level_group_binomial`** - Three-level hierarchical model (group → subgroup → subsubgroup) with half-normal priors. Use for deeply nested data structures.
 
@@ -142,9 +188,22 @@ model:
 
 ### Ordinal priors for scores at the ends of the rubric
 
-The original ordinal priors remain the default: `intercept ~ Normal(0, 1)`,
-`first_cutpoint ~ Normal(-4, 0.2)`, and positive cutpoint spacings from a
-`LogNormal(-0.5, 0.3)` plus `0.3`. They favor scores spread across the rubric.
+The default ordinal priors are `intercept ~ Normal(0, 1)`,
+`first_cutpoint ~ Normal(-4, 0.2)` for the 11-class (0-10) rubric, and
+positive cutpoint spacings from a `LogNormal(-0.5, 0.3)` plus `0.3`. For other
+rubrics the first cutpoint mean is `-4 * (num_classes - 2) / 9`, which keeps
+the expected cutpoints centred on zero (a fixed `-4` would put about 73% of
+the prior mass on the top class of a 5-point rubric). They favor scores spread
+across the rubric.
+
+Scores must be whole numbers in `0..num_classes - 1`; anything else raises, so
+recode a 1-based rubric to start at 0. Effect-coded levels and interaction
+cells sum to zero and share one marginal prior, so results do not depend on
+the order of the categories. A continuous x categorical interaction gives each
+category's departure from the continuous variable's own coefficient, and those
+departures sum to zero. Adjacent cutpoints are at least `min_cutpoint_spacing`
+apart, so a category that is rare while its neighbours are common cannot be
+fitted without lowering it.
 In a model with no effects, they give only about `1.75e-17` prior probability
 to `P(score = 0) >= 0.99`. This can substantially inflate estimated nonzero
 rates after an all-zero evaluation. This is strong prior influence, not a
@@ -273,8 +332,9 @@ For aggregated success/failure data with grouped structure.
 | Model | Description | Variance Priors |
 |-------|-------------|-----------------|
 | `simplified_group_binomial_exponential` | Two-level hierarchy (overall → group). Population estimates can be sensitive to priors with few groups. | Exponential on group standard deviation |
-| `two_level_group_binomial` | Default model for grouped data; favors strong pooling under its default group scale. | HalfNormal on standard deviations |
-| `three_level_group_binomial` | Three-level hierarchy (overall → group → subgroup → subsubgroup). For deeply nested data like students within schools within districts. | HalfNormal on all variance components |
+| `two_level_group_binomial` | Default model for grouped data: per-group rates that borrow strength from each other. | HalfNormal(1) on the group standard deviation |
+| `group_beta_binomial` | Two-level hierarchy with a Beta-Binomial likelihood, for repeated-attempt data where per-task success rates pile up at 0 and 1 (typical of agentic evaluations). | HalfNormal(1) on the group standard deviation; Gamma(1, 0.1) on the concentration |
+| `three_level_group_binomial` | Three-level hierarchy (overall → group → subgroup → subsubgroup). For deeply nested data like students within schools within districts. The tight default scales suit hundreds of trials per cell; widen them (0.5 to 1) for low-data use. | HalfNormal(0.1) on all variance components |
 | `three_level_group_binomial_exponential` | Three-level hierarchy with simpler exponential priors. Alternative when HalfNormal priors are too informative. | Exponential on all variance components |
 
 ### Regression Models

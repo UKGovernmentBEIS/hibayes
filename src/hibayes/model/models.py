@@ -9,7 +9,11 @@ import numpyro.distributions as dist
 
 from ..process import Features
 from ._model import Model, model
-from .utils import create_interaction_effects, ordered_logistic_log_probs
+from .utils import (
+    create_interaction_effects,
+    ordered_logistic_log_probs,
+    zero_sum_effects,
+)
 
 
 def check_features(features: Features, required: List[str]) -> None:
@@ -21,7 +25,48 @@ def check_features(features: Features, required: List[str]) -> None:
         )
 
 
-@model
+def _check_ordinal_obs(obs, num_classes: int) -> None:
+    """Raise if observed ordinal scores are not integers in 0..num_classes-1.
+
+    Out-of-range categories are otherwise clamped silently by the likelihood
+    (e.g. a 1-5 rubric with ``num_classes=5`` merges 5 into the top class and
+    never observes class 0), giving a fit that looks fine and is wrong.
+    """
+    if obs is None or isinstance(obs, jax.core.Tracer):
+        return
+    values = np.asarray(obs)
+    if values.size == 0:
+        return
+    if not np.all(np.isfinite(values)) or not np.all(values == np.round(values)):
+        raise ValueError(
+            "Ordinal observations must be whole numbers from 0 to "
+            f"{num_classes - 1} (num_classes={num_classes}); got non-integer "
+            "or missing values."
+        )
+    low, high = values.min(), values.max()
+    if low < 0 or high > num_classes - 1:
+        raise ValueError(
+            f"Ordinal observations must lie in 0..{num_classes - 1} "
+            f"(num_classes={num_classes}) but range from {int(low)} to "
+            f"{int(high)}. Recode scores to start at 0 (e.g. subtract 1 from a "
+            "1-based rubric) or set num_classes to cover the rubric."
+        )
+
+
+@model(
+    story="""
+    1. There is one overall log-odds of success, the centre of the population
+       of groups.
+    2. Each group has its own log-odds of success, drawn from a normal
+       distribution around the overall value. Groups are exchangeable: nothing
+       known in advance distinguishes one from another. How much groups differ
+       is unknown and learned from the data (Exponential prior on the spread).
+    3. Every trial is an independent success or failure with the probability
+       of the group it belongs to, so each observed success count is Binomial.
+       Trials within a group do not differ in difficulty and are not otherwise
+       correlated.
+    """
+)
 def simplified_group_binomial_exponential(
     prior_mu_overall_loc: float = 0.0,
     prior_mu_overall_scale: float = 1.0,
@@ -71,7 +116,7 @@ def simplified_group_binomial_exponential(
             "obs",
             dist.Binomial(
                 total_count=features["n_total"],
-                probs=jax.nn.sigmoid(logit_p),
+                logits=logit_p,
             ),
             obs=features["obs"],
         )
@@ -79,44 +124,87 @@ def simplified_group_binomial_exponential(
     return model
 
 
-@model
+@model(
+    story="""
+    1. There is one overall log-odds of success, the centre of the population
+       of groups.
+    2. Each group has its own log-odds of success, drawn from a normal
+       distribution around the overall value. Groups are exchangeable: nothing
+       known in advance distinguishes one from another. How much groups differ
+       is unknown and learned from the data (HalfNormal prior on the spread;
+       the default HalfNormal(1) lets groups differ by anything from nothing
+       to a few log-odds).
+    3. Every trial is an independent success or failure with the probability
+       of the group it belongs to, so each observed success count is Binomial.
+       Trials within a group do not differ in difficulty and are not otherwise
+       correlated.
+
+    Use when the groups are a sample of comparable units (tasks, domains,
+    benchmarks) and you want per-group rates that borrow strength from each
+    other. With only two or three groups the spread between groups is barely
+    identified: expect it to follow its prior and check sensitivity to it.
+    """
+)
 def two_level_group_binomial(
     prior_mu_overall_loc: float = 0.0,
     prior_mu_overall_scale: float = 1.0,
-    prior_sigma_overall_scale: float = 0.5,
-    prior_sigma_group_scale: float = 0.1,
+    prior_sigma_overall_scale: Optional[float] = None,
+    prior_sigma_group_scale: float = 1.0,
 ) -> Model:
     """
     Two-level group binomial model with customisable priors.
 
-    The default HalfNormal(0.1) group standard deviation strongly pools
-    groups. Its population estimates therefore encode different assumptions
-    from the exponential model; neither model is universally preferable.
     ``overall_mean`` is a log-odds location, not an average probability.
     Use ``binomial_estimands_table`` to distinguish evaluated-group averages
     from inference about a broader population of exchangeable groups.
 
+    The group standard deviation has a HalfNormal(1) prior by default. The
+    HiBayES paper (arXiv:2505.05602, Equation 2) used HalfNormal(0.1), which
+    says groups differ by at most a few tenths of a log-odds. That prior is
+    overwhelmed when every group has hundreds of trials, as in the paper, but
+    with tens of trials per group it pools groups almost completely: groups
+    observed at 20% and 93% are all estimated near 60%. Use it only when you
+    believe the groups really are that similar.
+
+    The paper's model also drew ``overall_mean`` around a higher-level
+    location (``mu_overall + sigma_overall * z_overall``). With a single such
+    draw the three parameters describe one quantity, are not identified
+    individually, and cause divergences, so the level is omitted unless
+    ``prior_sigma_overall_scale`` is given. To reproduce the paper exactly::
+
+        prior_sigma_group_scale: 0.1
+        prior_sigma_overall_scale: 0.5
+
     Args:
-        prior_mu_overall_loc: Mean of the normal prior for overall mu
-        prior_mu_overall_scale: Scale of the normal prior for overall mu
-        prior_sigma_overall_scale: Scale of the half-normal prior for overall sigma
+        prior_mu_overall_loc: Mean of the normal prior for the overall mean
+        prior_mu_overall_scale: Scale of the normal prior for the overall mean
+        prior_sigma_overall_scale: If given, restores the paper's extra level:
+            ``overall_mean`` is drawn around ``mu_overall`` with a
+            half-normal(``prior_sigma_overall_scale``) spread. None (default)
+            samples ``overall_mean`` directly.
         prior_sigma_group_scale: Scale of the half-normal prior for group sigma
     """
 
     def model(features: Features) -> None:
         check_features(features, ["obs", "num_group", "group_index", "n_total"])
 
-        mu_overall = numpyro.sample(
-            "mu_overall",
-            dist.Normal(prior_mu_overall_loc, prior_mu_overall_scale),
-        )
-        sigma_overall = numpyro.sample(
-            "sigma_overall",
-            dist.HalfNormal(prior_sigma_overall_scale),
-        )
-        z_overall = numpyro.sample("z_overall", dist.Normal(0, 1))
-        overall_mean = mu_overall + sigma_overall * z_overall
-        numpyro.deterministic("overall_mean", overall_mean)
+        if prior_sigma_overall_scale is None:
+            overall_mean = numpyro.sample(
+                "overall_mean",
+                dist.Normal(prior_mu_overall_loc, prior_mu_overall_scale),
+            )
+        else:
+            mu_overall = numpyro.sample(
+                "mu_overall",
+                dist.Normal(prior_mu_overall_loc, prior_mu_overall_scale),
+            )
+            sigma_overall = numpyro.sample(
+                "sigma_overall",
+                dist.HalfNormal(prior_sigma_overall_scale),
+            )
+            z_overall = numpyro.sample("z_overall", dist.Normal(0, 1))
+            overall_mean = mu_overall + sigma_overall * z_overall
+            numpyro.deterministic("overall_mean", overall_mean)
 
         sigma_group = numpyro.sample(
             "sigma_group",
@@ -133,17 +221,33 @@ def two_level_group_binomial(
         # likelihood
         numpyro.sample(
             "obs",
-            dist.Binomial(
-                total_count=features["n_total"],
-                probs=jax.nn.sigmoid(logit_p),
-            ),
+            dist.Binomial(total_count=features["n_total"], logits=logit_p),
             obs=features["obs"],
         )
 
     return model
 
 
-@model
+@model(
+    story="""
+    1. Each observation has an unobserved continuous score. Its expected value
+       is an intercept plus an additive effect of each predictor (and of each
+       requested interaction); the noise around it is logistic.
+    2. Levels of a categorical predictor each get their own effect with an
+       independent prior: they are not pooled towards each other.
+    3. Ordered cutpoints, the same for every observation, slice the continuous
+       score into the rubric's categories; the observed score is the slice the
+       latent score falls in.
+    4. Predictors shift the latent score but never move the cutpoints, so a
+       predictor has the same effect on the odds of exceeding every category
+       (proportional odds).
+    5. Given their predictors, observations are independent.
+
+    Use for ordered ratings (judge scores, Likert items) coded 0..K-1. Not for
+    repeated ratings of the same item unless the item is a predictor, and not
+    when predictors plausibly change how the rubric's thresholds are used.
+    """
+)
 def ordered_logistic_model(
     main_effects: Optional[List[str]] = None,
     continuous_effects: Optional[List[str]] = None,
@@ -176,8 +280,19 @@ def ordered_logistic_model(
     number of classes. It does not relax the spacing or effect priors, and is
     not intended for arbitrary concentrations in interior categories.
 
-    Explicit prior arguments override the preset. Omitting the preset preserves
-    the original Normal(0, 1) intercept and Normal(-4, 0.2) first cutpoint.
+    Explicit prior arguments override the preset. The default preset uses a
+    Normal(0, 1) intercept and a first cutpoint at -4 for 11 classes, scaled
+    as ``-4 * (num_classes - 2) / 9`` for other rubrics so the expected
+    cutpoints stay centred on zero.
+
+    Observed scores must be whole numbers in ``0..num_classes - 1``; anything
+    else raises. Adjacent cutpoints are at least ``min_cutpoint_spacing``
+    apart, so a category that is rare while its neighbours are common (e.g.
+    judges who never give a 7) cannot be fitted without lowering it.
+
+    A continuous x categorical interaction gives each category's departure
+    from the continuous variable's own coefficient; departures sum to zero.
+    Effect-coded levels (and interaction cells) share one marginal prior.
 
     Args:
         main_effects: List of categorical variables to include as main effects
@@ -220,7 +335,11 @@ def ordered_logistic_model(
             )
             prior_first_cutpoint_loc = -(num_classes - 2) * expected_spacing / 2
         else:
-            prior_first_cutpoint_loc = -4.0
+            # -4 for the 11-class (0-10) rubric the defaults were tuned on,
+            # scaled so the expected cutpoints stay centred on zero for any
+            # number of classes (a fixed -4 puts ~70% of the prior mass on
+            # the top class of a 5-point rubric).
+            prior_first_cutpoint_loc = -4.0 * (num_classes - 2) / 9
 
     if main_effects and continuous_effects:
         overlap = set(main_effects) & set(continuous_effects)
@@ -261,6 +380,7 @@ def ordered_logistic_model(
                     required_features.append(var2)
 
         check_features(features, required_features)
+        _check_ordinal_obs(features["obs"], num_classes)
 
         # Priors
         prior_intercept = dist.Normal(prior_intercept_loc, prior_intercept_scale)
@@ -287,14 +407,10 @@ def ordered_logistic_model(
                 idx = features[f"{effect}_index"]
 
                 if effect_coding_for_main_effects and n_levels > 1:
-                    # Effect coding with sum-to-zero constraint
-                    free_coefs = numpyro.sample(
-                        f"{effect}_effects_constrained",
-                        prior_main_effect.expand([n_levels - 1]),
+                    # Effect coding: levels sum to zero, same prior per level
+                    coefs = zero_sum_effects(
+                        f"{effect}_effects", n_levels, prior_main_effect
                     )
-                    last_coef = -jnp.sum(free_coefs)
-                    coefs = jnp.concatenate([free_coefs, jnp.array([last_coef])])
-                    numpyro.deterministic(f"{effect}_effects", coefs)
                 else:
                     # Standard dummy coding (reference category is 0)
                     coefs = jnp.concatenate(
@@ -329,10 +445,13 @@ def ordered_logistic_model(
 
                 elif is_var1_continuous and not is_var2_continuous:
                     # Continuous × Categorical: one slope per category
+                    # The continuous variable's own coefficient is the average
+                    # slope; these are each category's departure from it, so
+                    # they sum to zero (otherwise the two are not identified).
                     idx2 = features[f"{var2}_index"]
                     n2 = features[f"num_{var2}"]
-                    slopes = numpyro.sample(
-                        f"{var1}_{var2}_effects", prior_interaction.expand([n2])
+                    slopes = zero_sum_effects(
+                        f"{var1}_{var2}_effects", n2, prior_interaction
                     )
                     eta += slopes[idx2] * features[var1]
 
@@ -340,8 +459,8 @@ def ordered_logistic_model(
                     # Categorical × Continuous: one slope per category
                     idx1 = features[f"{var1}_index"]
                     n1 = features[f"num_{var1}"]
-                    slopes = numpyro.sample(
-                        f"{var1}_{var2}_effects", prior_interaction.expand([n1])
+                    slopes = zero_sum_effects(
+                        f"{var1}_{var2}_effects", n1, prior_interaction
                     )
                     eta += slopes[idx1] * features[var2]
 
@@ -392,7 +511,28 @@ def ordered_logistic_model(
     return model
 
 
-@model
+@model(
+    story="""
+    1. There is one overall log-odds of success.
+    2. The data are nested three deep. Each group's log-odds is drawn from a
+       normal distribution around the overall value; each subgroup's is drawn
+       around its group's; each subsubgroup's is drawn around its subgroup's.
+    3. At every level the units are exchangeable within their parent, and one
+       spread per level, shared by all parents, is learned from the data. The
+       default HalfNormal(0.1) priors assume units at each level are similar.
+    4. Every trial is an independent success or failure with the probability
+       of the subsubgroup it belongs to, so each observed success count is
+       Binomial. Trials within a subsubgroup do not differ in difficulty and
+       are not otherwise correlated.
+
+    Use when every cell has hundreds of trials or more, so the data override
+    the tight default priors (the setting of the HiBayES paper), or when units
+    at each level really are similar. With tens of trials per cell the
+    defaults pull cells strongly together; widen the scales (0.5 to 1) there.
+    Wider scales with only two units per level tend to produce divergences,
+    because a spread cannot be learned from two units.
+    """
+)
 def three_level_group_binomial(
     prior_overall_mean_loc: float = 0.0,
     prior_overall_mean_scale: float = 1.0,
@@ -402,6 +542,12 @@ def three_level_group_binomial(
 ) -> Model:
     """
     Three-level hierarchical binomial model for aggregated data.
+
+    The HalfNormal(0.1) default scales are those of the HiBayES paper
+    (arXiv:2505.05602, Equation 3). They say units at each level differ by at
+    most a few tenths of a log-odds. Hundreds of trials per cell override
+    that; with tens of trials per cell it dominates and estimates are pooled
+    towards each other, so widen the scales for low-data use and compare.
 
     Args:
         prior_overall_mean_loc: Mean of the normal prior for overall mean
@@ -482,16 +628,28 @@ def three_level_group_binomial(
         # Likelihood using aggregated data
         numpyro.sample(
             "obs",
-            dist.Binomial(
-                total_count=features["n_total"], probs=jax.nn.sigmoid(logit_p)
-            ),
+            dist.Binomial(total_count=features["n_total"], logits=logit_p),
             obs=features["obs"],
         )
 
     return model
 
 
-@model
+@model(
+    story="""
+    1. There is one overall log-odds of success.
+    2. The data are nested three deep. Each group's log-odds is drawn from a
+       normal distribution around the overall value; each subgroup's is drawn
+       around its group's; each subsubgroup's is drawn around its subgroup's.
+    3. At every level the units are exchangeable within their parent, and one
+       spread per level, shared by all parents, is learned from the data
+       (Exponential priors, which allow large differences between units).
+    4. Every trial is an independent success or failure with the probability
+       of the subsubgroup it belongs to, so each observed success count is
+       Binomial. Trials within a subsubgroup do not differ in difficulty and
+       are not otherwise correlated.
+    """
+)
 def three_level_group_binomial_exponential(
     prior_overall_mean_loc: float = 0.0,
     prior_overall_mean_scale: float = 1.0,
@@ -586,16 +744,28 @@ def three_level_group_binomial_exponential(
         # Likelihood using aggregated data
         numpyro.sample(
             "obs",
-            dist.Binomial(
-                total_count=features["n_total"], probs=jax.nn.sigmoid(logit_p)
-            ),
+            dist.Binomial(total_count=features["n_total"], logits=logit_p),
             obs=features["obs"],
         )
 
     return model
 
 
-@model
+@model(
+    story="""
+    1. The log-odds of success for a row is an intercept plus an additive
+       effect of each categorical predictor (and of each requested
+       interaction). Without interactions, the effect of one predictor is the
+       same at every level of the others.
+    2. Levels of a predictor each get their own effect with an independent
+       prior: they are not pooled towards each other, and any nesting between
+       predictors is ignored.
+    3. Every trial is an independent success or failure with the probability
+       of the row it belongs to, so each observed success count is Binomial.
+       Trials within a row do not differ in difficulty and are not otherwise
+       correlated.
+    """
+)
 def linear_group_binomial(
     main_effects: Optional[List[str]] = None,
     interactions: Optional[List[tuple]] = None,
@@ -669,14 +839,10 @@ def linear_group_binomial(
                 idx = features[f"{effect}_index"]
 
                 if effect_coding_for_main_effects and n_levels > 1:
-                    # Effect coding with sum-to-zero constraint
-                    free_coefs = numpyro.sample(
-                        f"{effect}_effects_constrained",
-                        prior_main_effect.expand([n_levels - 1]),
+                    # Effect coding: levels sum to zero, same prior per level
+                    coefs = zero_sum_effects(
+                        f"{effect}_effects", n_levels, prior_main_effect
                     )
-                    last_coef = -jnp.sum(free_coefs)
-                    coefs = jnp.concatenate([free_coefs, jnp.array([last_coef])])
-                    numpyro.deterministic(f"{effect}_effects", coefs)
                 else:
                     # Standard dummy coding (reference category is 0)
                     coefs = jnp.concatenate(
@@ -705,8 +871,91 @@ def linear_group_binomial(
         # Likelihood using binomial distribution
         numpyro.sample(
             "obs",
-            dist.Binomial(
-                total_count=features["n_total"], probs=jax.nn.sigmoid(logit_p)
+            dist.Binomial(total_count=features["n_total"], logits=logit_p),
+            obs=features["obs"],
+        )
+
+    return model
+
+
+@model(
+    story="""
+    1. There is one overall log-odds of success, the centre of the population
+       of groups.
+    2. Each group has its own log-odds of success, drawn from a normal
+       distribution around the overall value. Groups are exchangeable, and
+       how much they differ is learned from the data.
+    3. Each row (typically one task, attempted several times) has its own
+       success probability, drawn from a Beta distribution centred on its
+       group's rate. One concentration, shared by all rows, says how tightly
+       rows cluster around their group's rate: a small value means most tasks
+       are either nearly always solved or nearly always failed.
+    4. The attempts within a row are independent successes or failures with
+       that row's probability, so each observed count is Beta-Binomial.
+
+    Use for agentic or other repeated-attempt data where per-task success
+    rates pile up at 0 and 1, which a plain Binomial cannot reproduce. Each
+    row should be one task (or task x condition) with its number of attempts.
+    """
+)
+def group_beta_binomial(
+    prior_overall_mean_loc: float = 0.0,
+    prior_overall_mean_scale: float = 1.0,
+    prior_sigma_group_scale: float = 1.0,
+    prior_concentration_shape: float = 1.0,
+    prior_concentration_rate: float = 0.1,
+) -> Model:
+    """
+    Group Beta-Binomial model for over-dispersed repeated-attempt data.
+
+    The Beta-Binomial likelihood recommended for agentic evaluations in the
+    HiBayES paper (arXiv:2505.05602, use case 3), with one grouping level:
+
+    ``obs ~ BetaBinomial(p * phi, (1 - p) * phi, n_total)``,
+    ``logit(p) = group_effects[group]``,
+    ``group_effects = overall_mean + sigma_group * z_group``.
+
+    ``concentration`` (phi) controls over-dispersion: as it grows the model
+    approaches the Binomial; small values put most rows' success rates near 0
+    or 1.
+
+    Args:
+        prior_overall_mean_loc: Mean of the normal prior for the overall mean
+        prior_overall_mean_scale: Scale of the normal prior for the overall mean
+        prior_sigma_group_scale: Scale of the half-normal prior for group sigma
+        prior_concentration_shape: Shape of the Gamma prior on the concentration
+        prior_concentration_rate: Rate of the Gamma prior on the concentration
+            (the default Gamma(1, 0.1) is the paper's)
+    """
+
+    def model(features: Features) -> None:
+        check_features(features, ["obs", "num_group", "group_index", "n_total"])
+
+        overall_mean = numpyro.sample(
+            "overall_mean",
+            dist.Normal(prior_overall_mean_loc, prior_overall_mean_scale),
+        )
+        sigma_group = numpyro.sample(
+            "sigma_group", dist.HalfNormal(prior_sigma_group_scale)
+        )
+        z_group = numpyro.sample(
+            "z_group", dist.Normal(0, 1).expand([features["num_group"]])
+        )
+        group_effects = overall_mean + sigma_group * z_group
+        numpyro.deterministic("group_effects", group_effects)
+
+        concentration = numpyro.sample(
+            "concentration",
+            dist.Gamma(prior_concentration_shape, prior_concentration_rate),
+        )
+        p = jax.nn.sigmoid(group_effects[features["group_index"]])
+
+        numpyro.sample(
+            "obs",
+            dist.BetaBinomial(
+                concentration1=p * concentration,
+                concentration0=(1 - p) * concentration,
+                total_count=features["n_total"],
             ),
             obs=features["obs"],
         )
@@ -731,7 +980,26 @@ def _item_groups(
     return item_group
 
 
-@model
+@model(
+    story="""
+    1. The reference AI model has a baseline log-odds of answering an item of
+       average difficulty correctly.
+    2. Every other AI model adds its own constant difference to that log-odds,
+       the same for every item: a better model is assumed better by the same
+       amount (in log-odds) on easy and hard items alike.
+    3. When ``item_column`` is set (the default), each item has a difficulty
+       offset, drawn from a normal distribution whose spread is learned, and
+       shared by every AI model. Items are exchangeable. Repeated answers to
+       one item share its offset.
+    4. Each answer is an independent correct/incorrect outcome given its AI
+       model and item (Bernoulli, or Binomial for aggregated counts). Without
+       ``item_column`` every answer is treated as independent given its AI
+       model.
+    5. When ``group_column`` is set, each group (e.g. benchmark) has its own
+       baseline, differences and item spread, with nothing shared between
+       groups.
+    """
+)
 def accuracy_comparison(
     model_column: str = "model",
     item_column: Optional[str] = "item",

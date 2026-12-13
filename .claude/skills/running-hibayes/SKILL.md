@@ -211,7 +211,8 @@ Registered names, verified against source. Configure any of them with kwargs usi
 
 | Name | Likelihood / structure | Model-level params |
 |---|---|---|
-| `two_level_group_binomial` | hierarchical binomial, HalfNormal variance priors, non-centered | `prior_mu_overall_{loc,scale}`, `prior_sigma_{overall,group}_scale` |
+| `two_level_group_binomial` | hierarchical binomial, HalfNormal(1) group spread, non-centered | `prior_mu_overall_{loc,scale}`, `prior_sigma_group_scale` (paper setup: `prior_sigma_group_scale: 0.1`, `prior_sigma_overall_scale: 0.5`) |
+| `group_beta_binomial` | hierarchical Beta-Binomial for repeated-attempt (agentic) data with success rates piled at 0 and 1 | `prior_overall_mean_{loc,scale}`, `prior_sigma_group_scale`, `prior_concentration_{shape,rate}` |
 | `simplified_group_binomial_exponential` | hierarchical binomial, Exponential variance prior | `prior_mu_overall_{loc,scale}`, `prior_sigma_group_rate` |
 | `three_level_group_binomial`(`_exponential`) | 3-level nesting (group → subgroup → subsubgroup) | analogous per-level priors |
 | `linear_group_binomial` | non-hierarchical binomial regression, fixed effects | `main_effects`, `interactions` (**list of pairs**), `effect_coding_for_main_effects`, `prior_*` |
@@ -231,6 +232,7 @@ Per-model `config` also takes: `tag` (unique label when fitting the same model t
 | `ess_bulk` / `ess_tail` | after | all ESS > 1000 (`threshold`) |
 | `divergences` | after | count ≤ 0 (`threshold`) |
 | `bfmi` | after | all chains ≥ 0.20 (`threshold`) |
+| `prior_scale_check` | after | no `sigma_*` posterior beyond its prior's 95% point or wider than its prior; warns when a spread is prior-dominated (opt-in, not a default) |
 | `loo` | after | no Pareto k > 0.7 (`reff_threshold`); stores `elpd_loo` |
 | `waic` | after | NA — stores `elpd_waic` for comparison |
 | `posterior_predictive_plot` | after | user approval; `num_samples`, `plot_proportion`, `plot_kwargs` |
@@ -327,6 +329,14 @@ def add_categorical_column(new_column: str, source_column: str, mapping: dict, d
 ```
 
 Custom models must sample the likelihood site named `"obs"` with `obs=features["obs"]` (enforced by the `@model` decorator) and should call `check_features(features, [...])` (`hibayes.model.models`) up front for readable errors. Use `numpyro.deterministic("<name>_effects", ...)` for any derived quantity you'll want to plot. For the prior discipline a custom model should follow, see `hibayes-statistical-workflow`.
+
+**Model stories.** Register a model with `@model(story="""...""")`: a short numbered list, in generative order (population, groups, observations), of how the model assumes the data came about, complete enough to simulate from, with each assumption stated. A bare `@model` still works but emits `MissingModelStoryWarning`. The story is on the builder and the built model (`two_level_group_binomial.story`), on `ModelAnalysisState.story` after a run, in the run log ("Model story for <name>"), and in `models/<name>/metadata.json`. Before recommending or running a model, print its story and show it to the user:
+
+```bash
+uv run python -c "from hibayes.model.models import two_level_group_binomial as m; print(m.story)"
+```
+
+How to use the story with the user (compare it to their data statement by statement, agree it before fitting, report it with the result) is in `hibayes-statistical-workflow`, "The model story".
 
 ## Outputs: reading the AnalysisState
 

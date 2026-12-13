@@ -1067,3 +1067,123 @@ def agreement_check(
         return state, "pass" if outside.empty else "fail"
 
     return check
+
+
+@checker
+def prior_scale_check(
+    vars: List[str] | None = None,
+    conflict_quantile: float = 0.95,
+    conflict_ratio: float = 1.2,
+    dominated_ratio: float = 0.8,
+    num_samples: int = 4000,
+    fail_when_dominated: bool = False,
+) -> Checker:
+    """
+    Check whether the priors on scale parameters are fighting or drowning the data.
+
+    Category: Prior sensitivity
+
+    Scale parameters (``sigma_group``, ``item_sigma``, ...) say how much groups
+    differ, and their priors decide how strongly estimates are pooled. For
+    each one this compares the posterior with fresh draws from the prior:
+
+    - **Conflict** (fails): the posterior median lies beyond the prior's
+      ``conflict_quantile``, or the posterior is wider than the prior
+      (standard deviation ratio above ``conflict_ratio``), which only happens
+      when the data push into the prior's tail. Either way the data want a
+      larger spread than the prior thought plausible, so the prior is still
+      holding the estimate down and pooling groups more than the data
+      support. Widen the prior and compare.
+    - **Prior-dominated** (warns): the posterior is nearly as wide as the
+      prior (ratio between ``dominated_ratio`` and ``conflict_ratio``). The
+      data said little about this spread, typically because there are few
+      groups, so pooling is set by the prior. Report sensitivity to it.
+
+    The thresholds are rules of thumb, not tests: treat a flag as a prompt to
+    refit under a different prior and compare, not as a verdict.
+
+    Args:
+        vars: Scale parameters to check. Default: every posterior variable
+            with ``sigma`` as an underscore-separated part of its name.
+        conflict_quantile: Prior quantile the posterior median must stay below.
+        conflict_ratio: Posterior/prior standard deviation ratio above which
+            a parameter counts as in conflict with its prior.
+        dominated_ratio: Ratio above which (and below ``conflict_ratio``) a
+            parameter counts as prior-dominated.
+        num_samples: Number of prior draws.
+        fail_when_dominated: Fail, rather than warn, on prior-dominated scales.
+
+    Returns:
+        Checker that fails on a prior-data conflict in any checked parameter.
+    """
+    if not 0.5 < conflict_quantile < 1:
+        raise ValueError("conflict_quantile must be between 0.5 and 1.")
+
+    def check(
+        state: ModelAnalysisState, display: ModellingDisplay | None = None
+    ) -> Tuple[ModelAnalysisState, CheckerResult]:
+        posterior = getattr(state.inference_data, "posterior", None)
+        if posterior is None:
+            return state, "NA"
+        names = (
+            list(vars)
+            if vars is not None
+            else [v for v in posterior.data_vars if "sigma" in str(v).split("_")]
+        )
+        names = [v for v in names if v in posterior.data_vars]
+        if not names:
+            if display:
+                display.logger.info("prior_scale_check skipped: no scale parameters")
+            return state, "NA"
+
+        prior = Predictive(state.model, num_samples=num_samples)(
+            jax.random.PRNGKey(state.model_config.fit.seed), state.prior_features
+        )
+        report = {}
+        conflict, dominated = [], []
+        for name in names:
+            if name not in prior:
+                continue
+            prior_draws = np.asarray(prior[name]).reshape(num_samples, -1)
+            post_draws = posterior[name].stack(sample=("chain", "draw")).values
+            post_draws = np.moveaxis(post_draws, -1, 0).reshape(
+                -1, prior_draws.shape[1]
+            )
+            for j in range(prior_draws.shape[1]):
+                label = name if prior_draws.shape[1] == 1 else f"{name}[{j}]"
+                limit = float(np.quantile(prior_draws[:, j], conflict_quantile))
+                median = float(np.median(post_draws[:, j]))
+                prior_sd = float(prior_draws[:, j].std())
+                ratio = float(post_draws[:, j].std() / prior_sd) if prior_sd else 0.0
+                report[label] = {
+                    "posterior_median": median,
+                    "prior_quantile": limit,
+                    "sd_ratio": ratio,
+                }
+                if median > limit or ratio > conflict_ratio:
+                    conflict.append(label)
+                elif ratio > dominated_ratio:
+                    dominated.append(label)
+
+        state.add_diagnostic("prior_scale_check", report)
+        if display:
+            for label in conflict:
+                r = report[label]
+                display.logger.warning(
+                    f"Prior-data conflict for {label}: posterior median "
+                    f"{r['posterior_median']:.2f} (prior {conflict_quantile:.0%} "
+                    f"point {r['prior_quantile']:.2f}), posterior/prior sd ratio "
+                    f"{r['sd_ratio']:.2f}. The prior is pooling groups more than "
+                    "the data support; widen it and compare."
+                )
+            for label in dominated:
+                display.logger.warning(
+                    f"{label} is prior-dominated (posterior/prior sd ratio "
+                    f"{report[label]['sd_ratio']:.2f}): the data say little "
+                    "about this spread, so pooling is set by the prior."
+                )
+        if conflict or (fail_when_dominated and dominated):
+            return state, "fail"
+        return state, "pass"
+
+    return check

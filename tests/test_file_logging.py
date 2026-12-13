@@ -1015,7 +1015,11 @@ class TestModelLogFile:
             )
         assert state.log_file == fit_log.name
         metadata = json.loads((model_dir / "metadata.json").read_text())
-        assert metadata == {"is_fitted": True, "log_file": fit_log.name}
+        assert metadata == {
+            "is_fitted": True,
+            "log_file": fit_log.name,
+            "story": state.story,
+        }
 
         # e.g. hibayes-comm: loads and saves the model, but did not fit it
         with file_logging(tmp_path, "comm") as later_log:

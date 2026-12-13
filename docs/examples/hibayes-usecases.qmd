@@ -114,8 +114,11 @@ data_process:
 The configuration tests multiple models with different prior specifications:
 
 The package default is `two_level_group_binomial`; this example explicitly
-compares it with alternatives. With few domains, population estimates can
-depend strongly on the prior for variation between domains. Use
+compares it with alternatives, including the tighter priors used in the
+HiBayES paper. With only two domains the spread between domains is barely
+identified, so population estimates depend strongly on its prior and some
+divergences are expected; the `prior_scale_check` checker reports when a
+spread prior is fighting the data or the data say little about it. Use
 `binomial_estimands_table` to distinguish an average across evaluated domains
 from a broader population average; `sigmoid(overall_mean)` is neither of
 those arithmetic averages.
@@ -133,10 +136,15 @@ model:
         tag: version_2
         prior_sigma_group_rate: 1.0
 
-    - name: two_level_group_binomial
+    - name: two_level_group_binomial   # package default: HalfNormal(1) group spread
       config:
-        tag: looser_group_prior_1
-        prior_sigma_group_scale: 0.4
+        tag: version_1
+
+    - name: two_level_group_binomial   # the paper's Equation 2 priors
+      config:
+        tag: paper_priors
+        prior_sigma_group_scale: 0.1
+        prior_sigma_overall_scale: 0.5
 
     - name: linear_group_binomial
       config:
