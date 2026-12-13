@@ -689,6 +689,17 @@ def groupby(
                 f"Processed data must both contain {groupby_columns} and score columns. Either write a custom processor, or use map_columns processor to map the columns to these names."
             )
 
+        # Two partial scores can sum to a whole count. Check the trials first.
+        scores = state.processed_data["score"]
+        if kwargs.get("dropna"):
+            scores = scores[state.processed_data[groupby_columns].notna().all(axis=1)]
+        if not scores.dropna().isin([0, 1]).all():
+            raise ValueError(
+                "groupby: expected 0/1 scores for binomial models. Other values "
+                "can produce non-integer counts or hide invalid trials in the sum. "
+                "Convert the scores to 0/1 first or model them without groupby."
+            )
+
         if display:
             display.logger.info(f"Grouping data by: {groupby_columns}")
 
