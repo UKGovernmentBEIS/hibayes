@@ -9,6 +9,7 @@ import yaml
 from .analysis_state import AnalysisState, ModelAnalysisState
 from .check import CheckerConfig
 from .communicate import CommunicateConfig
+from .communicate.style import use_style
 from .load import (
     DataLoaderConfig,
     get_sample_df,
@@ -565,7 +566,9 @@ def communicate(
             # Snapshot communicate items before running
             items_before = dict(analysis_state.communicate or {})
 
-            analysis_state, outcome = communicator(analysis_state, display=display)
+            # custom communicators inherit the section style this way too
+            with use_style(communicate_config.style):
+                analysis_state, outcome = communicator(analysis_state, display=display)
             display_message(
                 display,
                 f"Communicators {registry_info(communicator).name} returned: {outcome}",

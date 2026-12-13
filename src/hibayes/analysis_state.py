@@ -215,8 +215,27 @@ def _idata_datasets(idata: InferenceData) -> List[Dataset]:
     return [ds for ds in (getattr(idata, n, None) for n in names) if ds is not None]
 
 
+# figure formats a plot style can ask for; never loaded back into a state
+_FIGURE_SUFFIXES = {
+    ".png",
+    ".pdf",
+    ".svg",
+    ".jpg",
+    ".jpeg",
+    ".tif",
+    ".tiff",
+    ".eps",
+    ".ps",
+    ".webp",
+}
+
+
 def _save_figure(
-    fig: plt.Figure, target: Path, written: Dict[Path, Any], incremental: bool
+    fig: plt.Figure,
+    target: Path,
+    written: Dict[Path, Any],
+    incremental: bool,
+    dpi: int = 300,
 ) -> None:
     """Save ``fig`` to ``target`` unless an incremental save already wrote it. See #110.
 
@@ -226,7 +245,7 @@ def _save_figure(
     """
     key = _resolved(target)
     if not (incremental and written.get(key) is fig and target.exists()):
-        fig.savefig(target, dpi=300, bbox_inches="tight")
+        fig.savefig(target, dpi=dpi, bbox_inches="tight")
         written[key] = fig
     plt.close(fig)  # free memory in long pipelines
 
@@ -885,6 +904,8 @@ class AnalysisState:
         self._communicate: Dict[str, plt.Figure | pd.DataFrame] = (
             communicate if communicate is not None else {}  # plots of findings
         )
+        # per-plot save settings (file formats, dpi), keyed like _communicate
+        self._plot_save_options: Dict[str, Dict[str, Any]] = {}
         self._logs: Dict[str, List[str]] = logs if logs is not None else {}
         self._display_stats: Dict[str, Any] = (
             display_stats if display_stats is not None else {}
@@ -1029,8 +1050,27 @@ class AnalysisState:
             counter += 1
         return f"{base_name}_{counter}"
 
-    def add_plot(self, plot: plt.Figure, plot_name: str) -> None:
-        """Add a plot to the communicate."""
+    def add_plot(
+        self,
+        plot: plt.Figure,
+        plot_name: str,
+        *,
+        formats: List[str] | None = None,
+        dpi: int | None = None,
+    ) -> None:
+        """Add a plot to the communicate.
+
+        Args:
+            plot: The figure.
+            plot_name: File name stem the figure is saved under.
+            formats: File formats to save, e.g. ``["png", "pdf"]``. Defaults to
+                the plot style in effect (see ``hibayes.communicate.style``).
+            dpi: Resolution for raster formats. Defaults to the style in effect.
+        """
+        from .communicate.style import PlotStyle, active_style
+
+        # validates formats/dpi; unset values fall back to the active style
+        save_style = active_style().merge(PlotStyle(formats=formats, dpi=dpi))
 
         # limit max len of plot_name
         if len(plot_name) > 100:
@@ -1043,6 +1083,10 @@ class AnalysisState:
         unique_name = self._get_unique_name(plot_name)
         self._loaded_tables.discard(unique_name)
         self._communicate[unique_name] = plot
+        self._plot_save_options[unique_name] = {
+            "formats": list(save_style.formats),
+            "dpi": save_style.dpi,
+        }
 
     def add_table(self, table: pd.DataFrame, table_name: str) -> None:
         """Add a table to the communicate."""
@@ -1286,12 +1330,15 @@ class AnalysisState:
 
             for name, obj in self._communicate.items():
                 if isinstance(obj, plt.Figure):
-                    _save_figure(
-                        obj,
-                        comm_path / f"{name}.png",
-                        self._written_outputs,
-                        incremental,
-                    )
+                    options = self._plot_save_options.get(name, {})
+                    for fmt in options.get("formats") or ["png"]:
+                        _save_figure(
+                            obj,
+                            comm_path / f"{name}.{fmt}",
+                            self._written_outputs,
+                            incremental,
+                            dpi=options.get("dpi") or 300,
+                        )
                 elif isinstance(obj, pd.DataFrame):
                     _save_csv(
                         obj,
@@ -1405,7 +1452,7 @@ class AnalysisState:
         if comm_path.exists():
             for p in sorted(comm_path.iterdir()):
                 stem, suffix = p.stem, p.suffix.lower()
-                if suffix == ".png":
+                if suffix in _FIGURE_SUFFIXES:
                     continue  # skip loading figures to save memory
                 elif suffix == ".csv":
                     if manifest_tables is not None and stem not in manifest_tables:

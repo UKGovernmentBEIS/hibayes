@@ -245,6 +245,8 @@ Per-model `config` also takes: `tag` (unique label when fitting the same model t
 | `model_comparison_plot` | `az.compare` across fitted models | `ic: waic|loo`; needs ≥2 fitted models |
 | `summary_table` | posterior summary table (CSV) | `vars`, `round_to`, `best_model` |
 
+**Plot styling:** the four plot communicators take `title`/`xlabel`/`ylabel` and a `style` mapping (`theme: hibayes|hibayes-dark|none`, `mpl_style`, `palette`, `font_size`, `font_family`, `rc`, `dpi`, `formats: [png, pdf, svg]`); forest/trace/pair also take `labels` (`{var: display name}`) and `coord_labels` (`{dim: {value: display name}}`). A section-level `communicate.style` applies to every plot, custom communicators included. The default theme is `hibayes`; `style: none` gives raw matplotlib/ArviZ. Details: "Styling plots" in `docs/communicators.qmd`.
+
 **`best_model: true` is the default** for forest/trace/pair/summary. It calls `state.get_best_model(with_respect_to="elpd_waic")` (highest elpd wins), which **raises if no model has that diagnostic** — so keep `waic` in your checkers, or set `best_model: false` to plot every model. With a single model, still keep `waic` (or set `best_model: false`).
 
 ## Naming conventions (how features, params, and plots connect)
