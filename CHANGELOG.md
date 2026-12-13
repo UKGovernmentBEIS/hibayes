@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.4](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.3...v1.0.4) (2026-12-13)
+
+
+### Features
+
+* **communicate:** add plot styling options to the built-in plot communicators ([#127](https://github.com/UKGovernmentBEIS/hibayes/issues/127)) ([8a69239](https://github.com/UKGovernmentBEIS/hibayes/commit/8a6923918b148d3b1de638a08cd54af53d8c1988))
+* **model:** model stories, wider default group prior and symmetric effect coding ([#129](https://github.com/UKGovernmentBEIS/hibayes/issues/129)) ([59a07ed](https://github.com/UKGovernmentBEIS/hibayes/commit/59a07ed6cf7a1d6addf107c20f7d8f117d3c758b))
+
+
+### Bug Fixes
+
+* correct silent failures found in a package review ([#126](https://github.com/UKGovernmentBEIS/hibayes/issues/126)) ([bdbe541](https://github.com/UKGovernmentBEIS/hibayes/commit/bdbe541ac1a3c21eb6fe152a048fe4f005659983))
+
 ## [1.0.3](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.2...v1.0.3) (2026-12-10)
 
 
