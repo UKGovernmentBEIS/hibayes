@@ -298,3 +298,100 @@ class TestPriorScaleCheck:
 
         with pytest.raises(ValueError, match="conflict_quantile"):
             prior_scale_check(conflict_quantile=0.3)
+
+
+class TestTwoLevelGroupNormal:
+    """Continuous scores: the Normal counterpart of the two-level binomial."""
+
+    @staticmethod
+    def _features(scores, groups):
+        return {
+            "obs": jnp.array(scores, dtype=jnp.float32),
+            "group_index": jnp.array(groups),
+            "num_group": int(max(groups)) + 1,
+        }
+
+    def test_sites_and_story(self):
+        from hibayes.model.models import two_level_group_normal
+
+        sites = _sites(
+            two_level_group_normal(), self._features([0.2, 0.4, 0.9, 0.7], [0, 0, 1, 1])
+        )
+        for name in ("overall_mean", "sigma_group", "z_group", "sigma_residual"):
+            assert sites[name]["type"] == "sample"
+        assert sites["group_effects"]["type"] == "deterministic"
+        assert sites["obs"]["fn"].__class__.__name__ == "Normal"
+        # no latent site may contain "obs": the package treats such names as data
+        assert [name for name in sites if "obs" in name] == ["obs"]
+        assert "continuous scores" in two_level_group_normal.story
+
+    def test_recovers_group_means(self):
+        from numpyro.infer import MCMC, NUTS
+
+        from hibayes.model.models import two_level_group_normal
+
+        rng = np.random.default_rng(0)
+        means = np.array([0.2, 0.5, 0.6, 0.9])
+        groups = np.repeat(np.arange(4), 40)
+        scores = means[groups] + 0.1 * rng.standard_normal(groups.size)
+        mcmc = MCMC(
+            NUTS(two_level_group_normal()),
+            num_warmup=500,
+            num_samples=500,
+            num_chains=1,
+            progress_bar=False,
+        )
+        mcmc.run(jax.random.PRNGKey(0), self._features(scores, groups))
+        samples = mcmc.get_samples()
+        np.testing.assert_allclose(samples["group_effects"].mean(0), means, atol=0.06)
+        assert abs(float(samples["sigma_residual"].mean()) - 0.1) < 0.03
+
+    def test_prior_predictive_runs_without_observations(self):
+        from numpyro.infer import Predictive
+
+        from hibayes.model.models import two_level_group_normal
+
+        features = self._features([0.0, 0.0, 0.0], [0, 1, 1])
+        features["obs"] = None
+        draws = Predictive(two_level_group_normal(), num_samples=10)(
+            jax.random.PRNGKey(0), features
+        )
+        assert draws["obs"].shape == (10, 3)
+
+    def test_warns_when_scores_are_off_the_default_prior_scale(self):
+        from hibayes.model.models import two_level_group_normal
+
+        features = self._features([10.0, 55.0, 80.0, 95.0], [0, 0, 1, 1])
+        with pytest.warns(UserWarning, match="between 0 and 1"):
+            _sites(two_level_group_normal(), features)
+
+    def test_no_scale_warning_once_priors_are_set(self):
+        import warnings
+
+        from hibayes.model.models import two_level_group_normal
+
+        features = self._features([10.0, 55.0, 80.0, 95.0], [0, 0, 1, 1])
+        builder = two_level_group_normal(
+            prior_overall_mean_loc=50.0,
+            prior_overall_mean_scale=50.0,
+            prior_sigma_group_scale=25.0,
+            prior_sigma_residual_scale=50.0,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _sites(builder, features)
+
+    def test_warns_on_pass_fail_scores(self):
+        from hibayes.model.models import two_level_group_normal
+
+        with pytest.warns(UserWarning, match="two_level_group_binomial"):
+            _sites(two_level_group_normal(), self._features([0, 1, 1, 0], [0, 0, 1, 1]))
+
+    def test_rejects_missing_scores(self):
+        from hibayes.model.models import two_level_group_normal
+
+        with pytest.raises(ValueError, match="missing"):
+            _sites(
+                two_level_group_normal(),
+                self._features([0.2, float("nan"), 0.4], [0, 1, 1]),
+            )

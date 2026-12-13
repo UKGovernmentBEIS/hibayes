@@ -1,3 +1,4 @@
+import warnings
 from math import exp
 from typing import List, Literal, Optional
 
@@ -957,6 +958,130 @@ def group_beta_binomial(
                 concentration0=(1 - p) * concentration,
                 total_count=features["n_total"],
             ),
+            obs=features["obs"],
+        )
+
+    return model
+
+
+def _check_continuous_obs(obs, default_priors: bool) -> None:
+    """Warn when a continuous-score model is given data it was not sized for."""
+    if obs is None or isinstance(obs, jax.core.Tracer):
+        return
+    values = np.asarray(obs, dtype=float)
+    if values.size == 0:
+        return
+    if not np.all(np.isfinite(values)):
+        raise ValueError("Scores contain missing or non-finite values.")
+    if np.all((values == 0) | (values == 1)):
+        warnings.warn(
+            "Every score is 0 or 1. A Normal likelihood is a poor description "
+            "of pass/fail data; aggregate with groupby and use "
+            "two_level_group_binomial instead.",
+            UserWarning,
+            stacklevel=2,
+        )
+    elif default_priors and (values.min() < 0 or values.max() > 1):
+        warnings.warn(
+            "Scores range from "
+            f"{values.min():.3g} to {values.max():.3g} but the default priors "
+            "of two_level_group_normal are sized for scores between 0 and 1. "
+            "Rescale the scores or set the prior_* arguments to the scale of "
+            "your data.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+
+@model(
+    story="""
+    1. There is one overall mean score, the centre of the population of
+       groups (e.g. tasks or benchmarks).
+    2. Each group has its own mean score, drawn from a normal distribution
+       around the overall mean. Groups are exchangeable: nothing known in
+       advance says which group should score higher. The spread of that
+       distribution is learned from the data, so groups are pulled towards
+       the overall mean more when they have few scores or when groups look
+       alike.
+    3. Each row is one score, drawn from a normal distribution around its
+       group's mean. Scores in a group are exchangeable and independent given
+       the group mean, and every group has the same score-to-score spread.
+
+    Use for continuous scores (an F1, a fraction of rubric points, a
+    normalised score) with several groups. It is not for pass/fail data (use
+    a binomial model) or for ratings on a short ordered scale (use
+    ordered_logistic_model). The normal distribution ignores the ends of a
+    bounded scale, so it fits poorly when many scores sit exactly at the
+    minimum or maximum; check the posterior predictive plot. Repeated scores
+    of the same item are not independent: average them to one row per item
+    first.
+    """
+)
+def two_level_group_normal(
+    prior_overall_mean_loc: float = 0.5,
+    prior_overall_mean_scale: float = 0.5,
+    prior_sigma_group_scale: float = 0.25,
+    prior_sigma_residual_scale: float = 0.5,
+) -> Model:
+    """
+    Two-level hierarchical Normal model for continuous scores.
+
+    The continuous-outcome counterpart of ``two_level_group_binomial``:
+
+    ``obs ~ Normal(group_effects[group], sigma_residual)``,
+    ``group_effects = overall_mean + sigma_group * z_group``.
+
+    Expects one row per score, with ``obs`` from ``extract_observed_feature``
+    and the group from ``extract_features`` (``categorical_features:
+    [group]``). Parameters are on the scale of the score, so set
+    ``link_function: identity`` in the model config to stop plots applying
+    the inverse logit.
+
+    The default priors are sized for scores between 0 and 1: the overall mean
+    is roughly anywhere on that range, groups typically differ by up to a few
+    tenths, and scores within a group by up to about one unit. For scores on
+    another scale, rescale them or set every ``prior_*`` argument; a warning
+    is raised when the data fall outside 0-1 and the priors are untouched.
+
+    Args:
+        prior_overall_mean_loc: Mean of the normal prior for the overall mean
+        prior_overall_mean_scale: Scale of the normal prior for the overall mean
+        prior_sigma_group_scale: Scale of the half-normal prior for the
+            spread of group means
+        prior_sigma_residual_scale: Scale of the half-normal prior for the spread
+            of scores within a group
+    """
+    default_priors = (
+        prior_overall_mean_loc,
+        prior_overall_mean_scale,
+        prior_sigma_group_scale,
+        prior_sigma_residual_scale,
+    ) == (0.5, 0.5, 0.25, 0.5)
+
+    def model(features: Features) -> None:
+        check_features(features, ["obs", "num_group", "group_index"])
+        _check_continuous_obs(features["obs"], default_priors)
+
+        overall_mean = numpyro.sample(
+            "overall_mean",
+            dist.Normal(prior_overall_mean_loc, prior_overall_mean_scale),
+        )
+        sigma_group = numpyro.sample(
+            "sigma_group", dist.HalfNormal(prior_sigma_group_scale)
+        )
+        z_group = numpyro.sample(
+            "z_group", dist.Normal(0, 1).expand([features["num_group"]])
+        )
+        group_effects = overall_mean + sigma_group * z_group
+        numpyro.deterministic("group_effects", group_effects)
+
+        sigma_residual = numpyro.sample(
+            "sigma_residual", dist.HalfNormal(prior_sigma_residual_scale)
+        )
+
+        numpyro.sample(
+            "obs",
+            dist.Normal(group_effects[features["group_index"]], sigma_residual),
             obs=features["obs"],
         )
 
