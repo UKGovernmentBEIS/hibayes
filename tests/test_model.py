@@ -750,8 +750,15 @@ class TestFitFunction:
         # Run fit
         fit(model_state)
 
-        # Verify HMC kernel was created
-        mock_hmc.assert_called_once_with(model_state.model)
+        # Verify HMC kernel was created with the fit settings it supports
+        mock_hmc.assert_called_once()
+        args, kwargs = mock_hmc.call_args
+        assert args == (model_state.model,)
+        assert (
+            kwargs["target_accept_prob"] == model_state.model_config.fit.target_accept
+        )
+        assert "init_strategy" in kwargs
+        assert "max_tree_depth" not in kwargs  # NUTS-only
 
         # Verify the rest of the process
         assert model_state.is_fitted is True

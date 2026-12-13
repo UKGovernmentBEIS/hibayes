@@ -562,12 +562,8 @@ def communicate(
             display.update_header(
                 f"Running communicator for {registry_info(communicator).name}"
             )
-            # Snapshot communicate keys before running
-            keys_before = (
-                set(analysis_state.communicate.keys())
-                if analysis_state.communicate
-                else set()
-            )
+            # Snapshot communicate items before running
+            items_before = dict(analysis_state.communicate or {})
 
             analysis_state, outcome = communicator(analysis_state, display=display)
             display_message(
@@ -577,12 +573,13 @@ def communicate(
             )
 
             # Find new items added by this communicator
-            keys_after = (
-                set(analysis_state.communicate.keys())
-                if analysis_state.communicate
-                else set()
-            )
-            new_keys = keys_after - keys_before
+            # (an item under an existing name counts when it is a new object:
+            # a table loaded from a saved state is replaced when produced again)
+            new_keys = {
+                key
+                for key, item in (analysis_state.communicate or {}).items()
+                if key not in items_before or items_before[key] is not item
+            }
 
             # Route each new item to the matching model section
             model_to_keys: dict[str, set[str]] = {}

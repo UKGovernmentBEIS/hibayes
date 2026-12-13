@@ -1,6 +1,8 @@
 from typing import Any
 
+import jax
 import jax.numpy as jnp
+import numpy as np
 import pandas as pd
 
 
@@ -40,6 +42,14 @@ def get_category_order(
 
     if custom_order is not None:
         # User specified full ordering
+        duplicated = sorted(
+            {c for c in custom_order if list(custom_order).count(c) > 1}, key=str
+        )
+        if duplicated:
+            raise ValueError(
+                f"category_order for '{feature_name}' lists {duplicated} more than "
+                "once. Each category must appear exactly once."
+            )
         unique_in_data = set(series.unique())
         unique_in_order = set(custom_order)
 
@@ -95,3 +105,40 @@ def infer_jax_dtype(pandas_series: pd.Series) -> jnp.dtype:
     raise ValueError(
         f"Unsupported pandas dtype '{pandas_dtype}' for conversion to JAX dtype."
     )
+
+
+def check_feature_values(
+    series: pd.Series,
+    feature_name: str,
+    dtype: Any,
+    *,
+    allow_missing: bool = True,
+) -> None:
+    """
+    Check that a column survives the conversion to a JAX array of ``dtype``.
+
+    Raises:
+        ValueError: If integer values fall outside the range of the JAX dtype
+            (they would silently wrap around), or if ``allow_missing`` is False
+            and the column has missing values.
+    """
+    if not allow_missing:
+        n_missing = int(series.isna().sum())
+        if n_missing:
+            raise ValueError(
+                f"Feature '{feature_name}' has {n_missing} missing value(s). "
+                "Drop these rows first (e.g. with the "
+                "drop_rows_with_missing_features processor)."
+            )
+
+    if series.dtype.kind in "iu" and len(series):
+        # the dtype JAX really stores, e.g. 32 bit unless x64 is enabled
+        info = np.iinfo(jax.dtypes.canonicalize_dtype(dtype))
+        low, high = int(series.min()), int(series.max())
+        if low < info.min or high > info.max:
+            raise ValueError(
+                f"Feature '{feature_name}' has integer values in [{low}, {high}], "
+                f"outside the range of {info.dtype} ([{info.min}, {info.max}]) used "
+                "for model features; they would wrap around. Rescale the column "
+                "or convert it to float first."
+            )

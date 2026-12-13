@@ -7,7 +7,7 @@ from typing import (
     Protocol,
 )
 
-from ..registry import RegistryInfo, registry_add, registry_tag
+from ..registry import RegistryInfo, registry_add, registry_tag_call
 from ..ui import ModellingDisplay
 
 if TYPE_CHECKING:
@@ -70,12 +70,10 @@ def process(
 
             return processor(state, display)
 
-        registry_tag(
-            process_builder,
-            process_interface,
-            info=registry_info,
-            *args,
-            **kwargs,
+        # args and kwargs are passed as containers so a processor may take
+        # arguments positionally, or ones called `type`, `o` or `info`
+        registry_tag_call(
+            process_builder, process_interface, registry_info, args, kwargs
         )
 
         return process_interface
