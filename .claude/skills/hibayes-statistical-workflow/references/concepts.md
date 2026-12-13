@@ -108,6 +108,16 @@ A teaching reference for explaining HiBayES analyses to someone who is a compete
 
 **Trap.** Not saying which one you used in the write-up. Always state the coding scheme alongside the numbers.
 
+## The model story (the hypothesised data generating process)
+
+**One-liner.** A model is a claim about how the data came to exist; the story is that claim written so you can read it and disagree with it.
+
+**Intuition.** Imagine having to fake the dataset from scratch. You would pick an overall pass rate, then give each benchmark its own rate near it, then flip a coin for each question using its benchmark's rate. That recipe *is* the model. Fitting runs the recipe backwards: given the coin flips that actually happened, which rates could have produced them? So every number that comes out is "if the recipe is roughly right, then...". Reading the recipe is how you find out whether you believe the "if" — and you, not the statistician, know whether your questions are really interchangeable or whether five of them share a passage.
+
+**In hibayes.** Each model has a `.story`: a numbered list in generative order with the assumptions spelled out ("groups are exchangeable", "every trial in a group has the same probability"), often ending with when the model is appropriate. It is logged when the model runs and saved with the results.
+
+**Trap.** Treating the story as a formality to skim. The statement you skimmed past ("trials are independent") is usually the one your data violates, and the symptom is intervals that are too narrow. The opposite trap is rejecting a model because no statement is literally true: none ever is, and the question is whether the departure changes the answer you care about.
+
 ## Pseudo-replication and exchangeability
 
 **One-liner.** Rows that share a cause aren't independent evidence, and a model that assumes they are will be overconfident.

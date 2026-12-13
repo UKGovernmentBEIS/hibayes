@@ -328,6 +328,14 @@ def add_categorical_column(new_column: str, source_column: str, mapping: dict, d
 
 Custom models must sample the likelihood site named `"obs"` with `obs=features["obs"]` (enforced by the `@model` decorator) and should call `check_features(features, [...])` (`hibayes.model.models`) up front for readable errors. Use `numpyro.deterministic("<name>_effects", ...)` for any derived quantity you'll want to plot. For the prior discipline a custom model should follow, see `hibayes-statistical-workflow`.
 
+**Model stories.** Register a model with `@model(story="""...""")`: a short numbered list, in generative order (population, groups, observations), of how the model assumes the data came about, complete enough to simulate from, with each assumption stated. A bare `@model` still works but emits `MissingModelStoryWarning`. The story is on the builder and the built model (`two_level_group_binomial.story`), on `ModelAnalysisState.story` after a run, in the run log ("Model story for <name>"), and in `models/<name>/metadata.json`. Before recommending or running a model, print its story and show it to the user:
+
+```bash
+uv run python -c "from hibayes.model.models import two_level_group_binomial as m; print(m.story)"
+```
+
+How to use the story with the user (compare it to their data statement by statement, agree it before fitting, report it with the result) is in `hibayes-statistical-workflow`, "The model story".
+
 ## Outputs: reading the AnalysisState
 
 Everything lands in the `--out` dir:
