@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from ..ui import ModellingDisplay
 
 
+# Inference data groups which do not depend on a fit.
+_PRIOR_GROUPS = ("prior", "prior_predictive", "sample_stats_prior")
+
+
 def fit(
     model_analysis_state: ModelAnalysisState, display: ModellingDisplay | None = None
 ) -> None:
@@ -34,7 +38,12 @@ def fit(
             init_strategy=init_fn(),
         )
     elif cfg.method == "HMC":
-        kernel = HMC(model_analysis_state.model)
+        # max_tree_depth is specific to NUTS
+        kernel = HMC(
+            model_analysis_state.model,
+            target_accept_prob=cfg.target_accept,
+            init_strategy=init_fn(),
+        )
     else:
         raise ValueError(f"Unsupported inference method: {cfg.method}")
 
@@ -84,9 +93,20 @@ def fit(
         coords=model_analysis_state.coords,
         dims=model_analysis_state.dims,
     )
-    idata.extend(
-        model_analysis_state.inference_data, join="right"
-    )  # if we calculated prior through some other method use taht.
+    # Keep what was computed before the fit (e.g. prior predictive checks), but
+    # never in place of what this fit produced. On a refit only the prior
+    # groups are kept: everything else was derived from the previous posterior.
+    previous = model_analysis_state.inference_data
+    if previous is not None:
+        refit = model_analysis_state.is_fitted
+        fitted_groups = set(idata.groups())
+        kept = {
+            group: getattr(previous, group)
+            for group in previous.groups()
+            if group not in fitted_groups and (not refit or group in _PRIOR_GROUPS)
+        }
+        if kept:
+            idata.add_groups(kept)
 
     # good point to store the observed data as well (overwriting any dummy data from prior checks)
     idata.extend(

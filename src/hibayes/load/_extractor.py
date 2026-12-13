@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, Protocol
 
 from inspect_ai.log import EvalLog, EvalSample
 
-from ..registry import RegistryInfo, registry_add, registry_tag
+from ..registry import RegistryInfo, registry_add, registry_tag_call
 
 
 class Extractor(Protocol):
@@ -66,12 +66,10 @@ def extractor(
 
             return result
 
-        registry_tag(
-            extractor_builder,
-            extractor_interface,
-            registry_info,
-            *args,
-            **kwargs,
+        # args and kwargs are passed as containers so an extractor may take
+        # arguments called `type`, `o` or `info`
+        registry_tag_call(
+            extractor_builder, extractor_interface, registry_info, args, kwargs
         )
 
         return extractor_interface

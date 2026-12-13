@@ -20,6 +20,7 @@ from typing import (
 
 import dill as pickle  # type: ignore # dill is used to pickle numpyro models as created dynamically
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 from arviz import InferenceData
 from xarray import DataArray, Dataset, open_dataset
@@ -53,6 +54,7 @@ except ImportError:  # pragma: no cover - handles are then left as they are
     _XARRAY_FILE_CACHE = None  # type: ignore[assignment]
 
 from .model import Model, ModelConfig
+from .model.model_config import model_name
 from .platform import PlatformConfig
 from .utils import init_logger
 from .utils.logger import (
@@ -72,11 +74,31 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
+def _json_default(obj: Any) -> Any:
+    """JSON fallback: arrays and numpy scalars keep their values; anything else
+    (figures, tables, ...) is written as its string form, as before.
+
+    Without this an array diagnostic (r_hat, ess_bulk, bfmi ...) or a numpy
+    coordinate value came back from a saved state as a string.
+    """
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, np.ndarray) or type(obj).__module__.split(".")[0] in (
+        "jax",
+        "jaxlib",
+    ):
+        try:
+            return np.asarray(obj).tolist()
+        except Exception:
+            return str(obj)
+    return str(obj)
+
+
 def _dump_json(obj: Dict[str, Any], fname: Path) -> None:
     if is_dataclass(obj):
         obj = asdict(obj)
     with fname.open("w", encoding="utf-8") as fp:
-        json.dump(obj, fp, indent=2, default=str)
+        json.dump(obj, fp, indent=2, default=_json_default)
 
 
 def _load_json(fname: Path) -> Dict[str, Any]:
@@ -251,6 +273,28 @@ def _resolved(path: Path) -> Path:
     return Path(path).resolve()
 
 
+# What a saved AnalysisState consists of. A directory can hold models and
+# tables left by an earlier run with a different config; nothing is ever
+# deleted, so the manifest is what says which of them belong to the state.
+MANIFEST_NAME = "manifest.json"
+
+# az.loo / az.waic results stored by the checkers, by the elpd diagnostic
+# derived from them.
+_ELPD_SOURCES = {"elpd_waic": "waic", "elpd_loo": "loo"}
+# ArviZ reports elpd as elpd * factor on each scale.
+_ELPD_SCALE_FACTORS = {"log": 1.0, "negative_log": -1.0, "deviance": -2.0}
+
+
+def _elpd_entry(result: Any, key: str) -> Any:
+    """Entry ``key`` of an az.loo / az.waic result: an ELPDData (a Series), or
+    the one-column table it becomes when a saved state is loaded."""
+    if isinstance(result, pd.Series):
+        return result[key] if key in result.index else None
+    if isinstance(result, pd.DataFrame) and result.shape[1] >= 1:
+        return result.iloc[:, 0][key] if key in result.index else None
+    return None
+
+
 def _unlink_quietly(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
@@ -322,11 +366,7 @@ class ModelAnalysisState:
     @property
     def model_name(self) -> str:
         """Get the model name."""
-        return (
-            f"{self.model.__name__}_{self.model_config.tag}"
-            if self.model_config.tag
-            else self.model.__name__
-        )
+        return model_name(self.model, self.model_config)
 
     @property
     def model(self) -> Callable:
@@ -416,11 +456,17 @@ class ModelAnalysisState:
         # If var_names specified, filter the cached summary
         var_names = kwargs.get("var_names")
         if var_names is not None and isinstance(summary, pd.DataFrame):
-            # Filter rows that match any of the var_names patterns
+            # Rows of exactly these variables: "accuracy" and "accuracy[...]",
+            # but not another variable which merely starts with the same name
+            # (e.g. "accuracy_difference").
             matching_rows = []
             for var in var_names:
                 matching_rows.extend(
-                    [idx for idx in summary.index if idx.startswith(var)]
+                    [
+                        idx
+                        for idx in summary.index
+                        if idx == var or str(idx).startswith(f"{var}[")
+                    ]
                 )
             summary = summary.loc[summary.index.isin(matching_rows)]
 
@@ -484,7 +530,7 @@ class ModelAnalysisState:
     def prior_features(self) -> Dict[str, Optional[Any]]:
         """Get the prior features. Basically all bar observables."""
         features: Dict[str, Optional[Any]] = {
-            k: v for k, v in self._features.items() if "obs" not in k
+            k: v for k, v in self._features.items() if k != "obs"
         }
         features["obs"] = None
         return features
@@ -505,7 +551,7 @@ class ModelAnalysisState:
         if not self._test_features:
             return {}
         features: Dict[str, Optional[Any]] = {
-            k: v for k, v in self._test_features.items() if "obs" not in k
+            k: v for k, v in self._test_features.items() if k != "obs"
         }
         features["obs"] = None
         return features
@@ -869,6 +915,11 @@ class AnalysisState:
         self._synced_dirs: set[Path] = set()
         # See ModelAnalysisState._written_outputs and #110.
         self._written_outputs: Dict[Path, Any] = {}
+        # Names of communicate tables which were read from a saved state and
+        # have not been produced again since. A communicator run again on a
+        # loaded state writes its table over the loaded one, rather than next
+        # to it under a "_1" name.
+        self._loaded_tables: set[str] = set()
 
     @property
     def data(self) -> pd.DataFrame:
@@ -904,7 +955,7 @@ class AnalysisState:
     def prior_features(self) -> Dict[str, Optional[Any]]:
         """Get the prior features. Bascally all bar observables."""
         features: Dict[str, Optional[Any]] = {
-            k: v for k, v in self._features.items() if "obs" not in k
+            k: v for k, v in self._features.items() if k != "obs"
         }
         features["obs"] = None  # add obs as None for numpyro
 
@@ -932,7 +983,7 @@ class AnalysisState:
     def prior_test_features(self) -> Dict[str, Optional[Any]]:
         """Get the prior test features. Bascally all bar observables."""
         features: Dict[str, Optional[Any]] = {
-            k: v for k, v in self._test_features.items() if "obs" not in k
+            k: v for k, v in self._test_features.items() if k != "obs"
         }
         features["obs"] = None  # add obs as None for numpyro
 
@@ -978,13 +1029,24 @@ class AnalysisState:
 
         return self._communicate[item_name]
 
+    def _name_is_taken(self, name: str) -> bool:
+        """Whether this run has already produced a communicate item called ``name``.
+
+        A table loaded from a saved state does not count: see ``_loaded_tables``.
+        """
+        return (
+            self._communicate is not None
+            and name in self._communicate
+            and name not in self._loaded_tables
+        )
+
     def _get_unique_name(self, base_name: str) -> str:
         """Get a unique name by adding a counter if the base name already exists."""
-        if self._communicate is None or base_name not in self._communicate:
+        if not self._name_is_taken(base_name):
             return base_name
 
         counter = 1
-        while f"{base_name}_{counter}" in self._communicate:
+        while self._name_is_taken(f"{base_name}_{counter}"):
             counter += 1
         return f"{base_name}_{counter}"
 
@@ -1019,6 +1081,7 @@ class AnalysisState:
         if self._communicate is None:
             self._communicate = {}
         unique_name = self._get_unique_name(plot_name)
+        self._loaded_tables.discard(unique_name)
         self._communicate[unique_name] = plot
         self._plot_save_options[unique_name] = {
             "formats": list(save_style.formats),
@@ -1035,6 +1098,7 @@ class AnalysisState:
         if self._communicate is None:
             self._communicate = {}
         unique_name = self._get_unique_name(table_name)
+        self._loaded_tables.discard(unique_name)
         self._communicate[unique_name] = table
 
     @property
@@ -1090,7 +1154,21 @@ class AnalysisState:
         if not model.dims:
             model.dims = self.dims
 
-        self._models.append(model)
+        # Models are saved to models/<model_name>/, so two with one name would
+        # share a directory. A model added under a name already in the state
+        # (e.g. the model stage run again on a state it has already fitted)
+        # replaces the earlier one, as it does on disk.
+        for i, existing in enumerate(self._models):
+            if existing is not model and existing.model_name == model.model_name:
+                logger.warning(
+                    f"Model {model.model_name!r} is already in the analysis state; "
+                    "replacing it. Set distinct tags to keep several fits of one "
+                    "model."
+                )
+                self._models[i] = model
+                return
+        if not any(existing is model for existing in self._models):
+            self._models.append(model)
 
     def get_model(self, model_name: str) -> ModelAnalysisState:
         """Get a model by name."""
@@ -1098,6 +1176,37 @@ class AnalysisState:
             if model.model_name == model_name:
                 return model
         raise ValueError(f"Model {model_name} not found in analysis state.")
+
+    @staticmethod
+    def _selection_value(model: ModelAnalysisState, with_respect_to: str) -> Any:
+        """The value of a diagnostic to rank models by.
+
+        ``elpd_waic`` / ``elpd_loo`` are returned on the log scale (higher is
+        better) whatever scale the checker was run with: where the az.waic /
+        az.loo result is stored alongside, the elpd is read from it together
+        with its scale, so "deviance" (-2 * elpd) or "negative_log" (-elpd)
+        does not turn the ranking upside down. Anything else is returned as
+        stored.
+        """
+        val = model.diagnostic(with_respect_to)
+        source = _ELPD_SOURCES.get(with_respect_to)
+        if source is not None:
+            result = model.diagnostic(source)
+            try:
+                raw = _elpd_entry(result, with_respect_to)
+                scale = _elpd_entry(result, "scale")
+                factor = _ELPD_SCALE_FACTORS.get(str(scale))
+                if raw is not None and factor is not None:
+                    return float(raw) / factor
+            except (TypeError, ValueError, KeyError):
+                pass
+        if isinstance(val, str):
+            # a value an older save wrote as text
+            try:
+                return float(val)
+            except ValueError:
+                return val
+        return val
 
     def get_best_model(
         self, with_respect_to: str = "elpd_waic", minimum: bool = False
@@ -1108,6 +1217,8 @@ class AnalysisState:
         Args:
             with_respect_to (str): The diagnostic metric to use for comparison. This needs
             to be an attribute calculated by the checkers and added to diagnoistics.
+            ``elpd_waic`` and ``elpd_loo`` are compared on the log scale whatever
+            scale the checker reported them on (see ``_selection_value``).
             minimum (bool): If True, the model with the minimum value of the diagnostic is
             returned. Use this for lower-is-better metrics; by default the model with the
             maximum value is returned (appropriate for e.g. elpd_waic where higher is better).
@@ -1116,9 +1227,10 @@ class AnalysisState:
         # Collect models that have the specified diagnostic
         candidates: List[Tuple[float, ModelAnalysisState]] = []
         for model in self.models:
-            val = model.diagnostic(with_respect_to)
-            if val is not None:
-                candidates.append((val, model))
+            if model.diagnostic(with_respect_to) is not None:
+                candidates.append(
+                    (self._selection_value(model, with_respect_to), model)
+                )
 
         if not candidates:
             raise ValueError(f"No models have diagnostic '{with_respect_to}'.")
@@ -1139,6 +1251,9 @@ class AnalysisState:
 
             <path>/
               ├── data.parquet
+              ├── manifest.json  (the models and communicate tables which
+              │     make up this state; ``load`` reads only those, so what an
+              │     earlier run left in the directory is not picked up)
               ├── logs/
               │     ├── {timestamp}_{command}_{id}.log  (the run's log, see
               │     │     utils.logger.file_logging)
@@ -1250,6 +1365,20 @@ class AnalysisState:
                 )
             model_state.save(model_dir, incremental=models_incremental)
 
+        # Written last, once everything it names is on disk.
+        _dump_json(
+            {
+                "version": 1,
+                "models": [m.model_name for m in self._models],
+                "tables": [
+                    name
+                    for name, obj in (self._communicate or {}).items()
+                    if isinstance(obj, pd.DataFrame)
+                ],
+            },
+            path / MANIFEST_NAME,
+        )
+
         self._synced_dirs.add(_resolved(path))
 
         # Last, and best effort: a logging problem must not lose the results.
@@ -1313,16 +1442,27 @@ class AnalysisState:
         if (path / "display_stats.json").exists():
             display_stats = _load_json(path / "display_stats.json")
 
+        # Which models and tables belong to this state. A state saved before
+        # there was a manifest has none: everything in the directory is loaded.
+        manifest_models, manifest_tables = cls._read_manifest(path)
+
         # figures and tables!
         communicate: Dict[str, plt.Figure | pd.DataFrame] = {}
         comm_path = path / "communicate"
         if comm_path.exists():
-            for p in comm_path.iterdir():
+            for p in sorted(comm_path.iterdir()):
                 stem, suffix = p.stem, p.suffix.lower()
                 if suffix in _FIGURE_SUFFIXES:
                     continue  # skip loading figures to save memory
                 elif suffix == ".csv":
-                    communicate[stem] = pd.read_csv(p)
+                    if manifest_tables is not None and stem not in manifest_tables:
+                        logger.info(
+                            f"Not loading {p}: it is not part of the saved state "
+                            f"(not listed in {MANIFEST_NAME})."
+                        )
+                        continue
+                    # tables are written with their index as the first column
+                    communicate[stem] = pd.read_csv(p, index_col=0)
                 else:
                     logger.warning(
                         f"Unsupported file type in communicate directory: {p}. Supported types are .png and .parquet."
@@ -1332,9 +1472,38 @@ class AnalysisState:
         models_root = path / "models"
         models: List[ModelAnalysisState] = []
         if models_root.exists():
-            for model_dir in models_root.iterdir():
-                if model_dir.is_dir():
-                    models.append(ModelAnalysisState.load(model_dir))
+            if manifest_models is None:
+                model_dirs = sorted(d for d in models_root.iterdir() if d.is_dir())
+            else:
+                # in the order the models were added, which is the config's
+                model_dirs = []
+                for name in manifest_models:
+                    model_dir = models_root / name
+                    if model_dir.resolve().parent != models_root.resolve():
+                        logger.warning(
+                            f"Ignoring model {name!r} listed in {MANIFEST_NAME}: "
+                            f"it is not a directory name inside {models_root}."
+                        )
+                    elif not model_dir.is_dir():
+                        logger.warning(
+                            f"Model {name!r} is listed in {MANIFEST_NAME} but "
+                            f"{model_dir} does not exist; it is not loaded."
+                        )
+                    else:
+                        model_dirs.append(model_dir)
+                ignored = sorted(
+                    d.name
+                    for d in models_root.iterdir()
+                    if d.is_dir() and d.name not in manifest_models
+                )
+                if ignored:
+                    logger.info(
+                        f"Not loading models {ignored} from {models_root}: they "
+                        f"are not part of the saved state (not listed in "
+                        f"{MANIFEST_NAME})."
+                    )
+            for model_dir in model_dirs:
+                models.append(ModelAnalysisState.load(model_dir))
 
         state = cls(
             data=data,
@@ -1347,5 +1516,33 @@ class AnalysisState:
             communicate=communicate,
             display_stats=display_stats,
         )
+        state._loaded_tables = set(communicate)
         state._synced_dirs.add(_resolved(path))
         return state
+
+    @staticmethod
+    def _read_manifest(
+        path: Path,
+    ) -> Tuple[Optional[List[str]], Optional[set[str]]]:
+        """The model names (in order) and table names listed in the manifest
+        of the state saved in ``path``; ``None`` for each if there is no
+        usable manifest, in which case everything found is loaded."""
+        manifest_path = path / MANIFEST_NAME
+        if not manifest_path.exists():
+            return None, None
+        try:
+            manifest = _load_json(manifest_path)
+            models, tables = manifest["models"], manifest["tables"]
+            if not (
+                isinstance(models, list)
+                and isinstance(tables, list)
+                and all(isinstance(name, str) for name in models + tables)
+            ):
+                raise ValueError("'models' and 'tables' must be lists of names")
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            logger.warning(
+                f"Could not read {manifest_path} ({e}); loading every model and "
+                "table found in the directory."
+            )
+            return None, None
+        return models, set(tables)

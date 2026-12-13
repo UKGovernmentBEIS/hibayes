@@ -38,6 +38,8 @@ class HiBayesApp(App):
         self._pipeline_args: Any = None
         self._pipeline_display: Any = None  # TextualDisplay, set later
         self._quit_requested: bool = False
+        # the exception which ended the pipeline, if it failed
+        self._pipeline_error: BaseException | None = None
 
     def compose(self) -> ComposeResult:
         yield AppHeader()
@@ -65,6 +67,10 @@ class HiBayesApp(App):
                 self._pipeline_fn(self._pipeline_args, display=self._pipeline_display)
         except KeyboardInterrupt:
             pass
+        except BaseException as e:
+            # kept for run_with_tui, which turns it into the exit status
+            self._pipeline_error = e
+            raise
 
     def on_worker_state_changed(self, event) -> None:
         """Exit the app when the pipeline worker finishes."""
@@ -114,7 +120,12 @@ class HiBayesApp(App):
 
 
 def run_with_tui(pipeline_fn: Callable, args: Any) -> None:
-    """Launch the Textual TUI and run *pipeline_fn(args, display=...)* inside it."""
+    """Launch the Textual TUI and run *pipeline_fn(args, display=...)* inside it.
+
+    Exits with a non-zero status if the pipeline failed: Textual reports the
+    error and returns from ``app.run()`` rather than raising, which would leave
+    the command exiting 0.
+    """
     from .display import TextualDisplay
 
     app = HiBayesApp()
@@ -123,3 +134,5 @@ def run_with_tui(pipeline_fn: Callable, args: Any) -> None:
     app._pipeline_args = args
     app._pipeline_display = display
     app.run()
+    if app._pipeline_error is not None or app.return_code:
+        raise SystemExit(app.return_code or 1)

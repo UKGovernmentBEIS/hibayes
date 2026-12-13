@@ -1,4 +1,5 @@
 import json
+import numbers
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, List, Literal, Optional, Tuple
@@ -9,7 +10,7 @@ from numpyro.infer.initialization import init_to_mean, init_to_median, init_to_u
 
 from ..registry import RegistryInfo, _import_path, registry_get
 from ..utils import init_logger
-from ..utils.config import validate_config_keys
+from ..utils.config import ensure_config_mapping, validate_config_keys
 from ._model import Model
 from .utils import cloglog_to_prob, link_to_key, logit_to_prob, probit_to_prob
 
@@ -17,6 +18,7 @@ logger = init_logger()
 
 
 Method = Literal["NUTS", "HMC"]  # MCMC sampler type
+METHODS: Tuple[str, ...] = ("NUTS", "HMC")
 
 LINK_FUNCTION_MAP: Dict[str, Callable[[np.ndarray], np.ndarray]] = {
     "identity": lambda x: x,
@@ -46,6 +48,31 @@ class FitConfig:
     init_strategy: str = (
         "median"  # initialization strategy for NUTS, one of: median, mean, uniform
     )
+
+    def validate(self) -> None:
+        """Raise if a setting cannot be used. Called when a config is read, so
+        that a mistake is reported then and not after the prior checks."""
+        if self.method not in METHODS:
+            raise ValueError(
+                f"Unsupported inference method: {self.method!r}. "
+                f"Must be one of {list(METHODS)}."
+            )
+        for name, lowest in (("samples", 1), ("warmup", 0), ("chains", 1)):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, numbers.Integral)
+                or value < lowest
+            ):
+                raise ValueError(
+                    f"'{name}' in fit config must be an integer >= {lowest}, "
+                    f"got {value!r}."
+                )
+        if self.init_strategy not in INIT_FUNCTION_MAP:
+            raise ValueError(
+                f"Init strategy '{self.init_strategy}' not recognised. "
+                f"Must be one of {list(INIT_FUNCTION_MAP.keys())}."
+            )
 
     def merged(self, **updates: Any) -> "FitConfig":
         """Return a *new* FitConfig with updates applied."""
@@ -90,10 +117,7 @@ class ModelConfig:
     @classmethod
     def from_dict(cls, config: dict) -> "ModelConfig":
         """Load configuration from a dictionary."""
-        if config is None:
-            config = {}
-
-        config = config.copy()
+        config = ensure_config_mapping(config, "model config").copy()
 
         known_fields = set(cls.__dataclass_fields__.keys())
 
@@ -104,19 +128,16 @@ class ModelConfig:
                 structured_args[field_name] = config.pop(field_name)
 
         # Everything left goes to extra_kwargs
-        extra_kwargs = structured_args.get("extra_kwargs", {})
+        extra_kwargs = dict(structured_args.get("extra_kwargs") or {})
         extra_kwargs.update(config)
 
-        # Process fit config
-        fit_dict = structured_args.get("fit", {}).copy()
-        if "init_strategy" in fit_dict:
-            init_strategy = fit_dict["init_strategy"]
-            if init_strategy not in INIT_FUNCTION_MAP:
-                raise ValueError(
-                    f"Init strategy '{init_strategy}' not recognised. "
-                    f"Must be one of {list(INIT_FUNCTION_MAP.keys())}."
-                )
+        # Process fit config (an empty `fit:` section means the defaults)
+        fit_dict = ensure_config_mapping(structured_args.get("fit"), "fit").copy()
+        validate_config_keys(
+            fit_dict, set(FitConfig.__dataclass_fields__.keys()), "fit config"
+        )
         fit_config = FitConfig(**fit_dict)
+        fit_config.validate()
 
         # Process link function
         link_arg = structured_args.get("link_function", "logit")
@@ -157,6 +178,16 @@ class ModelConfig:
             json.dump(state, f, indent=2, default=str)
 
 
+def model_name(model: Callable, model_config: ModelConfig) -> str:
+    """The name a model is known by and saved under: the model function's name,
+    followed by the config's tag if it has one (``0`` is a tag; ``None`` and
+    ``""`` are not)."""
+    tag = model_config.tag
+    if tag is not None and str(tag) != "":
+        return f"{model.__name__}_{tag}"
+    return model.__name__
+
+
 @dataclass
 class ModelsToRunConfig:
     """Configuration which determines the models to run and loads in args"""
@@ -174,6 +205,21 @@ class ModelsToRunConfig:
                 (registry_get(RegistryInfo(type="model", name=model))(), ModelConfig())
                 for model in self.DEFAULT_MODELS
             ]
+
+        # Each model is saved to models/<model name>/, and looked up by name:
+        # two under one name would overwrite each other's results.
+        names = [
+            model_name(model, config)
+            for model, config in self.enabled_models
+            if getattr(model, "__name__", None) is not None
+        ]
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        if duplicates:
+            raise ValueError(
+                f"More than one model to run is named {', '.join(map(repr, duplicates))}. "
+                "A model's name is its function name followed by its tag, so "
+                "give each entry of the same model a distinct 'tag' in its config."
+            )
 
     @classmethod
     def from_yaml(cls, path: str) -> "ModelsToRunConfig":
@@ -206,36 +252,57 @@ class ModelsToRunConfig:
         if isinstance(model_section, list):
             for model in model_section:
                 if isinstance(model, dict):
-                    model_name = model["name"]
+                    # settings belong under `config`; a key beside it (e.g. a
+                    # misplaced `fit` or `tag`) would otherwise be ignored
+                    validate_config_keys(
+                        model, {"name", "config"}, "an entry of 'models'"
+                    )
+                    if "name" not in model:
+                        raise ValueError(
+                            f"An entry of 'models' has no 'name': {model!r}"
+                        )
+                    name = model["name"]
 
-                    model_config = ModelConfig.from_dict(model["config"])
+                    model_config = ModelConfig.from_dict(model.get("config"))
                     enabled_models.append(
                         (
-                            registry_get(RegistryInfo(type="model", name=model_name))(
+                            registry_get(RegistryInfo(type="model", name=name))(
                                 **model_config.extra_kwargs
                             ),
                             model_config,
                         )
                     )
-                else:
-                    model_name = model
+                elif isinstance(model, str):
                     model_config = ModelConfig()
                     enabled_models.append(
                         (
-                            registry_get(RegistryInfo(type="model", name=model_name))(),
+                            registry_get(RegistryInfo(type="model", name=model))(),
                             model_config,
                         )
                     )
+                else:
+                    raise ValueError(
+                        "An entry of 'models' must be a model name or a mapping "
+                        f"with 'name' and 'config', got {type(model).__name__}: "
+                        f"{model!r}"
+                    )
         elif isinstance(model_section, dict):
-            for model_name, model_config in model_section.items():
+            for name, model_config in model_section.items():
                 model_config = ModelConfig.from_dict(model_config)
                 enabled_models.append(
                     (
-                        registry_get(RegistryInfo(type="model", name=model_name))(
+                        registry_get(RegistryInfo(type="model", name=name))(
                             **model_config.extra_kwargs
                         ),
                         model_config,
                     )
                 )
+        elif model_section is not None:
+            # e.g. `models: my_model`: running the default model instead would
+            # be a silent surprise
+            raise ValueError(
+                "'models' must be a list of models or a mapping of model names "
+                f"to configs, got {type(model_section).__name__}: {model_section!r}"
+            )
 
         return cls(enabled_models=enabled_models)
