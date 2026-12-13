@@ -13,6 +13,8 @@ logger = init_logger()
 
 
 ChainMethod = Literal["parallel", "sequential", "vectorized"]
+CHAIN_METHODS = ("parallel", "sequential", "vectorized")
+DEVICE_TYPES = ("cpu", "gpu")
 
 
 @dataclass
@@ -24,6 +26,19 @@ class PlatformConfig:
     mem_on_demand: str | None = None  # Allocate GPU memory on demand
 
     def __post_init__(self):
+        # Checked whether or not num_devices is given, and before any device
+        # is looked for.
+        if self.device_type not in DEVICE_TYPES:
+            raise ValueError(
+                f"Unsupported device type: {self.device_type!r}. "
+                f"Must be one of {list(DEVICE_TYPES)}."
+            )
+        if self.chain_method not in CHAIN_METHODS:
+            raise ValueError(
+                f"Unsupported chain method: {self.chain_method!r}. "
+                f"Must be one of {list(CHAIN_METHODS)}."
+            )
+
         # Auto-detect number of devices if not explicitly provided
         if self.num_devices is None:
             if self.device_type == "cpu":

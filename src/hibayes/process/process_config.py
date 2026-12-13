@@ -60,6 +60,19 @@ class ProcessConfig:
                 _import_path(path)
 
         process_section = config.get("processors", None)
+        if process_section is not None and not isinstance(
+            process_section, (list, dict)
+        ):
+            hint = (
+                f" For a single processor use 'processors: [{process_section}]'."
+                if isinstance(process_section, str)
+                else ""
+            )
+            raise ValueError(
+                "Expected processors to be a list of processor names or a mapping "
+                "of processor names to kwargs, got "
+                f"{type(process_section).__name__}: {process_section!r}.{hint}"
+            )
         if isinstance(process_section, list):
             for process in process_section:
                 if isinstance(process, dict):
@@ -70,7 +83,8 @@ class ProcessConfig:
                     process_name, process_config = next(iter(process.items()))
                     enabled_processors.append(
                         registry_get(RegistryInfo(type="processor", name=process_name))(
-                            **process_config
+                            # `- name:` with nothing after it means no kwargs
+                            **(process_config or {})
                         )
                     )
                 else:
@@ -85,6 +99,6 @@ class ProcessConfig:
                 processor = registry_get(
                     RegistryInfo(type="processor", name=process_name)
                 )
-                enabled_processors.append(processor(**process_config))
+                enabled_processors.append(processor(**(process_config or {})))
 
         return cls(enabled_processors=enabled_processors)

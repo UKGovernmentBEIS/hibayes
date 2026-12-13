@@ -74,6 +74,9 @@ def _apply_extractors(
     results = []
     log_paths = df["log"].unique()
     samples_processed = 0
+    # rows left with missing extractor output: unreadable log, sample not found
+    # in its log, or an extractor that raised
+    incomplete_rows = 0
 
     if display:
         display.add_task("Applying extractors", total=len(df))
@@ -89,6 +92,7 @@ def _apply_extractors(
                     "Errors encountered",
                     display.stats.get("Errors encountered", 0) + 1,
                 )
+            incomplete_rows += int((df["log"] == log_path).sum())
             continue
 
         sample_lookup = {(str(s.id), int(s.epoch)): s for s in eval_log.samples}
@@ -97,14 +101,17 @@ def _apply_extractors(
         for idx, row in log_rows.iterrows():
             sample = sample_lookup.get((str(row["id"]), int(row["epoch"])))
             if sample is None:
+                incomplete_rows += 1
                 if display:
                     display.update_task("Applying extractors", advance=1)
                 continue
             extracted = {}
+            row_failed = False
             for extractor in extractors:
                 try:
                     extracted.update(extractor(sample, eval_log))
                 except Exception:
+                    row_failed = True
                     extractor_name = getattr(extractor, "__name__", "unknown_extractor")
                     logger.error(
                         f"Error processing sample {row['id']} with {extractor_name}:\n"
@@ -116,6 +123,7 @@ def _apply_extractors(
                             display.stats.get("Extractor errors", 0) + 1,
                         )
             results.append((idx, extracted))
+            incomplete_rows += int(row_failed)
             samples_processed += 1
             if display:
                 display.update_stat("Samples processed", samples_processed)
@@ -132,6 +140,15 @@ def _apply_extractors(
         if len(overlap) > 0:
             df = df.drop(columns=overlap)
         df = df.join(ext_df)
+
+    if incomplete_rows:
+        # these rows are kept, with the columns the extractors would have
+        # filled (including ones that replace a base column) left missing
+        logger.warning(
+            f"{incomplete_rows} of {len(df)} samples have missing extractor "
+            "output (see the errors above). They are kept with missing values in "
+            "the extractor columns; drop or fix them before modelling."
+        )
     return df
 
 

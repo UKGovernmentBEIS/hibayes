@@ -148,7 +148,7 @@ class DataLoaderConfig:
                     enabled_extractors.append(
                         registry_get(
                             RegistryInfo(type="extractor", name=extractor_name)
-                        )(**extractor_config)
+                        )(**(extractor_config or {}))
                     )
                 else:
                     extractor_name = extractor
@@ -162,7 +162,7 @@ class DataLoaderConfig:
                 extractor_fn = registry_get(
                     RegistryInfo(type="extractor", name=extractor_name)
                 )
-                enabled_extractors.append(extractor_fn(**extractor_config))
+                enabled_extractors.append(extractor_fn(**(extractor_config or {})))
 
         return cls(
             enabled_extractors=enabled_extractors,

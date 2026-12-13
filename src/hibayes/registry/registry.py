@@ -1,5 +1,6 @@
 import importlib.util
 import inspect
+import logging
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,8 @@ RegistryType = Literal[
 ]
 
 obj_type = type
+
+logger = logging.getLogger(__name__)
 
 REGISTRY_INFO = "__registry_info__"
 REGISTRY_PARAMS = "__registry_params__"
@@ -72,15 +75,51 @@ def registry_add(o: Callable, info: RegistryInfo) -> None:
     setattr(o, REGISTRY_INFO, info)
 
     # add to registry
-    _registry[registry_key(info.type, info.name)] = o
+    key = registry_key(info.type, info.name)
+    existing = _registry.get(key)
+    if existing is not None and existing is not o:
+        old_module = getattr(existing, "__module__", None)
+        new_module = getattr(o, "__module__", None)
+        # the same module registering again (e.g. a reload) is not a collision
+        if old_module != new_module:
+            built_in = str(old_module).startswith("hibayes.")
+            logger.warning(
+                f"{info.type} '{info.name}' from {new_module} replaces the "
+                f"{'built-in' if built_in else 'already registered'} {info.type} "
+                f"of the same name from {old_module}. Rename it if this is not "
+                "intended."
+            )
+    _registry[key] = o
 
 
 def registry_tag(
     type: Callable[..., Any],
     o: object,
-    info: RegistryInfo,
+    /,
     *args: Any,
+    info: RegistryInfo | None = None,
     **kwargs: Any,
+) -> None:
+    r"""Tag an object w/ registry info.
+
+    ``type`` and ``o`` are positional only, so a component may itself take
+    arguments called ``type`` or ``o``. For backwards compatibility ``info`` may
+    be given as the third positional argument or as a keyword; a component with
+    an argument called ``info`` must be tagged with ``registry_tag_call``.
+    """
+    if info is None:
+        if not args or not isinstance(args[0], RegistryInfo):
+            raise TypeError("registry_tag() missing required argument: 'info'")
+        info, args = args[0], args[1:]
+    registry_tag_call(type, o, info, args, kwargs)
+
+
+def registry_tag_call(
+    type: Callable[..., Any],
+    o: object,
+    info: RegistryInfo,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
 ) -> None:
     r"""Tag an object w/ registry info.
 
@@ -93,8 +132,8 @@ def registry_tag(
         type (T): type of object being tagged
         o (object): Object to be registered (Metric, Solver, etc.)
         info (RegistryInfo): Metadata (name, etc.) for object.
-        *args (list[Any]): Creation arguments
-        **kwargs (dict[str,Any]): Creation keyword arguments
+        args (tuple[Any, ...]): Creation arguments
+        kwargs (dict[str,Any]): Creation keyword arguments
     """
     # bind arguments to params
     named_params: dict[str, Any] = {}
@@ -205,4 +244,11 @@ def _import_path(path: str):
 
     mod = importlib.util.module_from_spec(spec)
     sys.modules[key] = mod
-    spec.loader.exec_module(mod)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        # do not leave a half-imported module behind: the next attempt must
+        # run the file again rather than silently return the broken module
+        sys.modules.pop(key, None)
+        raise
+    return mod

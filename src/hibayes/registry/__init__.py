@@ -6,6 +6,7 @@ from .registry import (
     registry_info,
     registry_key,
     registry_tag,
+    registry_tag_call,
 )
 
 __all__ = [
@@ -14,6 +15,7 @@ __all__ = [
     "registry_key",
     "RegistryInfo",
     "registry_tag",
+    "registry_tag_call",
     "registry_info",
     "_import_path",
 ]

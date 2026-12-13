@@ -9,7 +9,7 @@ from jax import numpy as jnp
 import json
 
 from ._process import DataProcessor, process
-from .utils import get_category_order, infer_jax_dtype
+from .utils import check_feature_values, get_category_order, infer_jax_dtype
 
 if TYPE_CHECKING:
     from ..analysis import AnalysisState
@@ -20,6 +20,56 @@ Coords = Dict[
     str, List[Any]
 ]  # arviz information on how to map indexes to names. Here we store both the coords and the dims values
 Dims = Dict[str, List[str]]
+
+_EXTRACTION_RECORD = "_feature_extraction_record"
+
+
+def _test_mask(data: pd.DataFrame, test: str, processor: str) -> pd.Series:
+    """Boolean mask of the test rows, from the column named by ``test``."""
+    if test not in data.columns:
+        raise ValueError(
+            f"{processor}: test column '{test}' not found in the processed data. "
+            f"Available columns: {data.columns.tolist()}"
+        )
+    return data[test].astype(bool)
+
+
+def _record_extraction(
+    state: AnalysisState, features: Features, split: Optional[str], processor: str
+) -> None:
+    """
+    Check the per-row features about to be stored line up with those the
+    built-in extractors stored earlier in this run, then remember them.
+
+    Features are arrays with one entry per row of the processed data. If rows
+    are dropped or aggregated after a feature was extracted (e.g. ``groupby``
+    after ``extract_observed_feature``), or if only some extractors apply the
+    train/test split, the arrays no longer describe the same rows.
+
+    Raises:
+        ValueError: If features extracted earlier came from a different number
+            of rows or a different train/test split.
+    """
+    current = (len(state.processed_data), split)
+    keys = [k for k, v in features.items() if hasattr(v, "shape")]
+    record: dict = getattr(state, _EXTRACTION_RECORD, None) or {}
+
+    stale = {k: v for k, v in record.items() if k not in keys and v != current}
+    if stale and keys:
+        described = ", ".join(
+            f"'{k}' ({rows} rows, test split: {split_col})"
+            for k, (rows, split_col) in sorted(stale.items())
+        )
+        raise ValueError(
+            f"{processor}: the processed data has {current[0]} rows (test split: "
+            f"{current[1]}), but these features were extracted earlier from "
+            f"different rows: {described}. Extract features after every processor "
+            "that drops or aggregates rows (drop_rows_with_missing_features, "
+            "groupby, ...), and give every extractor the same `test` column."
+        )
+
+    record.update({k: current for k in keys})
+    setattr(state, _EXTRACTION_RECORD, record)
 
 
 @process
@@ -47,24 +97,31 @@ def extract_observed_feature(
             )
 
         dtype = infer_jax_dtype(state.processed_data[feature_name])
+        check_feature_values(
+            state.processed_data[feature_name],
+            feature_name,
+            dtype,
+            allow_missing=False,
+        )
 
         if test:
+            # cast so 0/1 columns split the same way as in extract_features
+            test_mask = _test_mask(
+                state.processed_data, test, "extract_observed_feature"
+            )
             features: Features = {
                 "obs": jnp.array(
-                    state.processed_data[~state.processed_data[test]][
-                        feature_name
-                    ].values,
+                    state.processed_data.loc[~test_mask, feature_name].values,
                     dtype=dtype,
                 )
             }
             test_features: Features = {
                 "obs": jnp.array(
-                    state.processed_data[state.processed_data[test]][
-                        feature_name
-                    ].values,
+                    state.processed_data.loc[test_mask, feature_name].values,
                     dtype=dtype,
                 )
             }
+            _record_extraction(state, features, test, "extract_observed_feature")
             if state.test_features:
                 state.test_features.update(test_features)
             else:
@@ -74,6 +131,7 @@ def extract_observed_feature(
             features: Features = {
                 "obs": jnp.array(state.processed_data[feature_name].values, dtype=dtype)
             }
+            _record_extraction(state, features, None, "extract_observed_feature")
 
         if state.features:
             state.features.update(features)
@@ -210,6 +268,7 @@ def extract_features(
                     )
             # Infer after standardising: z-scores of an integer column are floats.
             dtype = infer_jax_dtype(state.processed_data[feat])
+            check_feature_values(state.processed_data[feat], feat, dtype)
 
             if test_mask is not None:
                 features[feat] = jnp.asarray(
@@ -328,6 +387,13 @@ def extract_features(
                             f"Added cont×cat interaction {g}_{x}; "
                             f"effects dims '{g}_{x}_effects'=[{g}]"
                         )
+
+        _record_extraction(
+            state,
+            features,
+            test if test_mask is not None else None,
+            "extract_features",
+        )
 
         if state.features:
             state.features.update(features)
@@ -566,6 +632,14 @@ def map_columns(
         if display:
             display.logger.info(f"Mapping columns: {column_mapping}")
 
+        renamed = [column_mapping.get(c, c) for c in state.processed_data.columns]
+        clashes = sorted({c for c in renamed if renamed.count(c) > 1}, key=str)
+        if clashes:
+            raise ValueError(
+                f"map_columns: mapping {column_mapping} would give more than one "
+                f"column called {clashes}. Drop or rename the existing column first."
+            )
+
         state.processed_data.rename(columns=column_mapping, inplace=True)
 
         return state
@@ -713,7 +787,21 @@ def groupby(
         if display:
             display.logger.info(f"Grouping data by: {groupby_columns}")
 
-        state.processed_data = (
+        # pandas drops rows whose group key is missing unless told otherwise
+        if "dropna" not in kwargs:
+            missing = state.processed_data[groupby_columns].isna().sum()
+            missing = missing[missing > 0]
+            if len(missing):
+                raise ValueError(
+                    f"groupby: columns {missing.index.tolist()} have missing values "
+                    f"({missing.to_dict()}); those rows would be left out of the "
+                    "counts. Drop them first (e.g. with "
+                    "drop_rows_with_missing_features), replace them with an "
+                    "explicit category, or pass `dropna` to choose pandas' "
+                    "behaviour."
+                )
+
+        grouped = (
             state.processed_data.groupby(groupby_columns, *args, **kwargs)
             .agg(
                 n_correct=("score", "sum"),
@@ -721,6 +809,17 @@ def groupby(
             )
             .reset_index()
         )
+
+        n_correct = grouped["n_correct"]
+        if n_correct.dtype.kind == "f" and (n_correct.dropna() % 1 != 0).any():
+            raise ValueError(
+                "groupby: summing 'score' gives non-integer counts, so the scores "
+                "are not all whole numbers (e.g. 0/1). n_correct/n_total are "
+                "counts for binomial models; convert the scores to 0/1 first or "
+                "model the raw scores without groupby."
+            )
+
+        state.processed_data = grouped
 
         return state
 

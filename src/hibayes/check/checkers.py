@@ -38,6 +38,43 @@ def _subsample_draw_indices(rng_key, total: int, num_samples: int | None):
     return np.sort(np.asarray(idx))
 
 
+# ArviZ reports az.loo / az.waic on the scale asked for: "log" is the elpd
+# itself, "negative_log" is -elpd and "deviance" is -2 * elpd.
+_ELPD_SCALE_FACTOR = {"log": 1.0, "negative_log": -1.0, "deviance": -2.0}
+
+
+def _log_scale_elpd(elpd_res, name: str) -> Tuple[float, float]:
+    """``(elpd, se)`` of an az.loo / az.waic result on the log scale.
+
+    Model selection (``AnalysisState.get_best_model``) takes the model with
+    the highest ``elpd_*`` diagnostic, which is only right on the log scale:
+    on the deviance and negative-log scales lower is better. So the stored
+    ``elpd_*`` diagnostics are always converted back to the log scale,
+    whichever scale the user asked the result to be reported on.
+    """
+    scale = str(elpd_res["scale"]) if "scale" in elpd_res else "log"
+    factor = _ELPD_SCALE_FACTOR.get(scale, 1.0)
+    return float(elpd_res[name]) / factor, float(elpd_res["se"]) / abs(factor)
+
+
+def _draw_hist(ax, values, label: str, **hist_kwargs):
+    """Density histogram of ``values`` on ``ax``; returns ``(counts, bins)``."""
+    values = np.asarray(values, dtype=float).ravel()
+    values = values[~np.isnan(values)]
+    kwargs = {
+        "bins": "auto",
+        "alpha": 0.7,
+        "density": True,
+        "edgecolor": "black",
+        "linewidth": 0.5,
+    }
+    kwargs.update(hist_kwargs)
+    counts, bins, _ = ax.hist(values, **kwargs)
+    ax.set_xlabel(label)
+    ax.set_ylabel("Density" if kwargs.get("density") else "Count")
+    return counts, bins
+
+
 @checker(when="before")
 def prior_predictive_check(
     num_samples: int = 1000,
@@ -91,11 +128,13 @@ def prior_predictive_plot(
 
     Args:
         variables: Specific variables to plot. If None, plots all observable variables and main effect params.
-        kind: Type of plot ('kde', 'hist', 'cumulative', 'scatter')
+        kind: Type of plot ('kde', 'hist', 'cumulative', 'scatter'). 'hist'
+            draws a density histogram of the pooled prior predictive draws.
         figsize: Figure size
         plot_proportion: If True, plot proportion of successes not counts
         save_path: If provided, save plots to this path (will append variable names)
         plot_kwargs: Additional keyword arguments to pass to az.plot_ppc
+            (to matplotlib's ``hist`` when ``kind='hist'``)
         predictive_kwargs: Additional keyword arguments to pass to Predictive
         interactive: If True, prompt user for approval on each plot
     Returns:
@@ -105,13 +144,16 @@ def prior_predictive_plot(
         plot_kwargs = {}
     if predictive_kwargs is None:
         predictive_kwargs = {}
+    if kind not in ("kde", "hist", "cumulative", "scatter"):
+        raise ValueError(
+            f"kind must be one of 'kde', 'hist', 'cumulative' or 'scatter', got {kind!r}."
+        )
 
     def check(
         state: ModelAnalysisState, display: ModellingDisplay | None = None
     ) -> Tuple[ModelAnalysisState, CheckerResult]:
         # make sure the prior predictive group exists
 
-        plot_kind = kind
         if state.inference_data.get("prior_predictive") is None:
             state, res = prior_predictive_check(predictive_kwargs=predictive_kwargs)(
                 state, display
@@ -195,62 +237,59 @@ def prior_predictive_plot(
         for var in plot_params:
             # Check if variable exists in prior_predictive
             if var not in state.inference_data.prior_predictive.data_vars:
-                display.logger.warning(
-                    f"Warning: Variable '{var}' not found in prior_predictive data"
-                )
+                if display:
+                    display.logger.warning(
+                        f"Warning: Variable '{var}' not found in prior_predictive data"
+                    )
                 continue
 
             fig, ax = plt.subplots(figsize=figsize)
 
-            try:
-                az.plot_ppc(
-                    state.inference_data,
-                    ax=ax,
-                    group="prior",
-                    var_names=[var],
-                    kind=plot_kind,
-                    figsize=figsize,
+            # The kind actually drawn for this variable. It is decided per
+            # variable: a histogram fallback for one variable must not change
+            # how the next one is plotted.
+            plot_kind = kind
+            if plot_kind == "hist":
+                # az.plot_ppc has no histogram kind, so draw it directly.
+                counts, bins = _draw_hist(
+                    ax,
+                    state.inference_data.prior_predictive[var].values,
+                    var,
                     **plot_kwargs,
                 )
-            except ValueError as e:
-                if (
-                    "Too many bins for data range" in str(e)
-                    or "inhomogeneous shape" in str(e)
-                    or "setting an array element with a sequence" in str(e)
-                ):
-                    # Fall back to matplotlib histogram when KDE fails
-                    display.logger.warning(
-                        f"KDE plot failed for '{var}' (likely due to data shape issues or limited data range). "
-                        "Using histogram instead."
+                ax.set_title(f"Prior Predictive Distribution: {var}")
+            else:
+                try:
+                    az.plot_ppc(
+                        state.inference_data,
+                        ax=ax,
+                        group="prior",
+                        var_names=[var],
+                        kind=plot_kind,
+                        figsize=figsize,
+                        **plot_kwargs,
                     )
-
-                    # Extract prior predictive samples
-                    pp_data = state.inference_data.prior_predictive[var].values
-
-                    # Flatten the data if it has multiple dimensions
-                    if pp_data.ndim > 1:
-                        pp_data = pp_data.flatten()
-
-                    # Remove NaN values if any
-                    pp_data = pp_data[~np.isnan(pp_data)]
-
-                    # Create histogram
-                    counts, bins, _ = ax.hist(
-                        pp_data,
-                        bins="auto",
-                        alpha=0.7,
-                        density=True,
-                        edgecolor="black",
-                        linewidth=0.5,
-                    )
-                    ax.set_xlabel(var)
-                    ax.set_ylabel("Density")
-                    ax.set_title(f"Prior Predictive Distribution: {var}")
-
-                    # Update plot_kind for consistency
-                    plot_kind = "histogram"
-                else:
-                    raise
+                except ValueError as e:
+                    if (
+                        "Too many bins for data range" in str(e)
+                        or "inhomogeneous shape" in str(e)
+                        or "setting an array element with a sequence" in str(e)
+                    ):
+                        # Fall back to matplotlib histogram when KDE fails
+                        if display:
+                            display.logger.warning(
+                                f"KDE plot failed for '{var}' (likely due to data shape issues or limited data range). "
+                                "Using histogram instead."
+                            )
+                        counts, bins = _draw_hist(
+                            ax,
+                            state.inference_data.prior_predictive[var].values,
+                            var,
+                        )
+                        ax.set_title(f"Prior Predictive Distribution: {var}")
+                        plot_kind = "hist"
+                    else:
+                        raise
 
             if display and interactive and not prompt_unavailable:
                 if plot_kind == "kde":
@@ -260,7 +299,7 @@ def prior_predictive_plot(
                     ].values.flatten()
                     x, y = az.kde(pp_data)
                     display.add_plot({"x": x, "y": y}, title=f"Prior check – {var}")
-                elif plot_kind == "histogram":
+                elif plot_kind == "hist":
                     # Use the histogram data from the plot
                     # Create x values as bin centers
                     x = (bins[:-1] + bins[1:]) / 2
@@ -379,7 +418,7 @@ def ess_bulk(threshold: float = 1_000):
         if np.all(da > threshold):
             return state, "pass"
         if display:
-            display.logger.info(f"Low ESS-bulk: {da}")
+            display.logger.info(f"Low ESS-bulk (threshold {threshold:g}): {da}")
         return state, "fail"
 
     return check
@@ -414,7 +453,7 @@ def ess_tail(threshold: float = 1_000):
         if np.all(da > threshold):
             return state, "pass"
         if display:
-            display.logger.info(f"Low ESS-tail: {da}")
+            display.logger.info(f"Low ESS-tail (threshold {threshold:g}): {da}")
         return state, "fail"
 
     return check
@@ -470,6 +509,10 @@ def loo(reff_threshold: float = 0.7, scale: str = "log") -> Checker:
 
     Returns:
         Checker function that passes if all Pareto k values are below threshold.
+
+    The ``loo`` diagnostic keeps the requested ``scale``. The ``elpd_loo`` and
+    ``se_elpd_loo`` diagnostics are always on the log scale (higher is
+    better), so they stay comparable across models whatever ``scale`` is.
     """
 
     def check(
@@ -481,8 +524,9 @@ def loo(reff_threshold: float = 0.7, scale: str = "log") -> Checker:
             loo_res = az.loo(state.inference_data, pointwise=True, scale=scale)
 
         state.add_diagnostic("loo", loo_res)
-        state.add_diagnostic("elpd_loo", loo_res.elpd_loo)
-        state.add_diagnostic("se_elpd_loo", loo_res.se)
+        elpd, se = _log_scale_elpd(loo_res, "elpd_loo")
+        state.add_diagnostic("elpd_loo", elpd)
+        state.add_diagnostic("se_elpd_loo", se)
         state.add_diagnostic("p_loo", loo_res.p_loo)
         # Per-observation arrays so they survive CSV export (the ELPDData
         # summary stringifies these xarray DataArrays). See issue #77.
@@ -700,12 +744,28 @@ def posterior_predictive_plot(
             # Combine plot_kwargs with hist defaults for posterior
             # Read from the stored group: pp_samples only exists when this call
             # generated the predictions.
+            hist_var = "prop_pred" if plot_proportion else "obs"
             sims = np.asarray(
-                state.inference_data.posterior_predictive["obs"].values
+                state.inference_data.posterior_predictive[hist_var].values
             ).ravel()
-            obs = np.asarray(state.features["obs"]).ravel()
-            post_hist_kwargs = {"bins": 30, "alpha": 0.7, "label": "posterior-pred"}
+            obs = np.asarray(obs_prop if plot_proportion else state.features["obs"])
+            obs = obs.ravel()
+            # Densities, not counts: there are (number of draws) times as many
+            # simulated values as observed ones, so on a count axis the
+            # observed histogram would be invisible.
+            post_hist_kwargs = {
+                "bins": 30,
+                "alpha": 0.7,
+                "density": True,
+                "label": "posterior-pred",
+            }
             post_hist_kwargs.update(plot_kwargs)
+            if isinstance(post_hist_kwargs["bins"], (int, np.integer)):
+                # same bin edges for both, so the two histograms are comparable
+                both = np.concatenate([sims, obs]).astype(float)
+                post_hist_kwargs["bins"] = np.histogram_bin_edges(
+                    both[np.isfinite(both)], bins=post_hist_kwargs["bins"]
+                )
             ax.hist(sims, **post_hist_kwargs)
 
             # Create a separate dict for observed data histogram
@@ -743,6 +803,10 @@ def waic(scale: str = "log") -> Checker:
 
     Returns:
         Checker function that computes WAIC and records it for inspection.
+
+    The ``waic`` diagnostic keeps the requested ``scale``. The ``elpd_waic``
+    and ``se_elpd_waic`` diagnostics, which ``best_model`` selection reads,
+    are always on the log scale (higher is better) whatever ``scale`` is.
     """
 
     def check(state: ModelAnalysisState, display: ModellingDisplay | None = None):
@@ -753,8 +817,9 @@ def waic(scale: str = "log") -> Checker:
             waic_res = az.waic(state.inference_data, pointwise=True, scale=scale)
 
         state.add_diagnostic("waic", waic_res)
-        state.add_diagnostic("elpd_waic", waic_res.elpd_waic)
-        state.add_diagnostic("se_elpd_waic", waic_res.se)
+        elpd, se = _log_scale_elpd(waic_res, "elpd_waic")
+        state.add_diagnostic("elpd_waic", elpd)
+        state.add_diagnostic("se_elpd_waic", se)
         state.add_diagnostic("p_waic", waic_res.p_waic)
         # Per-observation array so it survives CSV export (the ELPDData summary
         # stringifies this xarray DataArray). See issue #77.
@@ -763,8 +828,7 @@ def waic(scale: str = "log") -> Checker:
 
         if display:
             display.logger.info(
-                f"elpd_waic: {waic_res['elpd_waic']:.2f} ± {waic_res['se']:.2f}, "
-                f"p_waic: {waic_res['p_waic']:.2f}"
+                f"elpd_waic: {elpd:.2f} ± {se:.2f}, p_waic: {waic_res['p_waic']:.2f}"
             )
         return state, "NA"
 
