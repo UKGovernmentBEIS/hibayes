@@ -10,6 +10,7 @@ from .checkers import (
     posterior_predictive_plot,
     prior_predictive_check,
     prior_predictive_plot,
+    prior_scale_check,
     r_hat,
     waic,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "ess_tail",
     "loo",
     "posterior_predictive_plot",
+    "prior_scale_check",
     "r_hat",
     "waic",
 ]

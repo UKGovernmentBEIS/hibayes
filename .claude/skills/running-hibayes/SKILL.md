@@ -211,7 +211,8 @@ Registered names, verified against source. Configure any of them with kwargs usi
 
 | Name | Likelihood / structure | Model-level params |
 |---|---|---|
-| `two_level_group_binomial` | hierarchical binomial, HalfNormal variance priors, non-centered | `prior_mu_overall_{loc,scale}`, `prior_sigma_{overall,group}_scale` |
+| `two_level_group_binomial` | hierarchical binomial, HalfNormal(1) group spread, non-centered | `prior_mu_overall_{loc,scale}`, `prior_sigma_group_scale` (paper setup: `prior_sigma_group_scale: 0.1`, `prior_sigma_overall_scale: 0.5`) |
+| `group_beta_binomial` | hierarchical Beta-Binomial for repeated-attempt (agentic) data with success rates piled at 0 and 1 | `prior_overall_mean_{loc,scale}`, `prior_sigma_group_scale`, `prior_concentration_{shape,rate}` |
 | `simplified_group_binomial_exponential` | hierarchical binomial, Exponential variance prior | `prior_mu_overall_{loc,scale}`, `prior_sigma_group_rate` |
 | `three_level_group_binomial`(`_exponential`) | 3-level nesting (group → subgroup → subsubgroup) | analogous per-level priors |
 | `linear_group_binomial` | non-hierarchical binomial regression, fixed effects | `main_effects`, `interactions` (**list of pairs**), `effect_coding_for_main_effects`, `prior_*` |
@@ -231,6 +232,7 @@ Per-model `config` also takes: `tag` (unique label when fitting the same model t
 | `ess_bulk` / `ess_tail` | after | all ESS > 1000 (`threshold`) |
 | `divergences` | after | count ≤ 0 (`threshold`) |
 | `bfmi` | after | all chains ≥ 0.20 (`threshold`) |
+| `prior_scale_check` | after | no `sigma_*` posterior beyond its prior's 95% point or wider than its prior; warns when a spread is prior-dominated (opt-in, not a default) |
 | `loo` | after | no Pareto k > 0.7 (`reff_threshold`); stores `elpd_loo` |
 | `waic` | after | NA — stores `elpd_waic` for comparison |
 | `posterior_predictive_plot` | after | user approval; `num_samples`, `plot_proportion`, `plot_kwargs` |
