@@ -2,12 +2,22 @@ from typing import Tuple
 
 import arviz as az
 import matplotlib.pyplot as plt
+from matplotlib.colors import to_hex
 
 from ...analysis_state import AnalysisState
 from ...ui import ModellingDisplay
 from .._communicate import CommunicateResult, communicate
 from ..style import annotate_figure, make_labeller, use_style, with_text_size
 from ..utils import drop_not_present_vars, resolve_models_to_run
+
+
+def _first_cycle_colour() -> str:
+    """First colour of the active colour cycle, as a hex string.
+
+    A cycle entry can be an RGB tuple (matplotlib >= 3.11's default cycle),
+    which ArviZ would read as one colour per model.
+    """
+    return to_hex(plt.rcParams["axes.prop_cycle"].by_key()["color"][0])
 
 
 def _plot_kwargs(
@@ -84,9 +94,7 @@ def forest_plot(
                         **{
                             # a concrete colour: ArviZ's default "C0" would be
                             # resolved at save time, after the style is gone
-                            "colors": plt.rcParams["axes.prop_cycle"].by_key()["color"][
-                                0
-                            ],
+                            "colors": _first_cycle_colour(),
                             **_plot_kwargs(
                                 az.plot_forest, kwargs, labels, coord_labels
                             ),
