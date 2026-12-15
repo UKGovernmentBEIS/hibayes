@@ -141,10 +141,18 @@ def model_coords_and_dims(
     about) by attaching a ``coords_and_dims(coords, dims)`` function to the
     model it returns. It receives copies of the processed coords and dims and
     returns the ones to use for this model. Dims a user set explicitly (e.g.
-    with the ``set_dims`` processor) win over the model's.
+    with the ``set_dims`` processor) win over the model's, unless they name a
+    different number of dimensions than the model declares for that variable:
+    such an entry cannot fit the variable (``extract_features`` assumes every
+    ``{feature}_effects`` has one dimension), so the model's is kept.
     """
     hook = getattr(model, "coords_and_dims", None)
     if hook is None:
         return coords, dims
     new_coords, new_dims = hook(dict(coords or {}), dict(dims or {}))
-    return new_coords, {**new_dims, **(dims or {})}
+    processed = {
+        name: value
+        for name, value in (dims or {}).items()
+        if len(value) == len(new_dims.get(name, value))
+    }
+    return new_coords, {**new_dims, **processed}
