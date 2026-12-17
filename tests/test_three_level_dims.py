@@ -21,7 +21,10 @@ MODELS = [three_level_group_binomial, three_level_group_binomial_exponential]
 
 
 def crossed_state(
-    n_groups: int, n_subgroups: int, n_subsubgroups: int
+    n_groups: int,
+    n_subgroups: int,
+    n_subsubgroups: int,
+    categorical_features=("group", "subgroup", "subsubgroup"),
 ) -> AnalysisState:
     rows = [
         {
@@ -38,7 +41,7 @@ def crossed_state(
     state = AnalysisState(data=pd.DataFrame(rows))
     state = extract_features(
         continuous_features=["n_total"],
-        categorical_features=["group", "subgroup", "subsubgroup"],
+        categorical_features=list(categorical_features),
     )(state)
     return extract_observed_feature(feature_name="n_correct")(state)
 
@@ -103,3 +106,21 @@ def test_no_dims_are_named_without_coords():
     """As in accuracy_comparison, e.g. when features were built by hand."""
     coords, dims = model_coords_and_dims(three_level_group_binomial(), {}, {})
     assert dims == {} and coords == {}
+
+
+def test_stale_dims_are_dropped_when_a_coord_is_missing():
+    """extract_features ran on the lower levels only (the group index coming
+    from a custom processor), so there is no ``group`` coord to name."""
+    state = crossed_state(2, 3, 4, categorical_features=["subgroup", "subsubgroup"])
+    assert state.dims["subgroup_effects"] == ["subgroup"]
+    state.coords["family"] = ["a", "b"]
+    state.dims["subsubgroup_effects"] = ["family", "subgroup", "subsubgroup"]
+
+    _, dims = model_coords_and_dims(
+        three_level_group_binomial(), state.coords, state.dims
+    )
+
+    # the one-dimensional entry would label the group axis as ``subgroup``
+    assert "subgroup_effects" not in dims
+    # a user entry of the right rank is still usable
+    assert dims["subsubgroup_effects"] == ["family", "subgroup", "subsubgroup"]

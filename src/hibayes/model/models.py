@@ -519,9 +519,6 @@ def _three_level_coords_and_dims(coords, dims):
             "subsubgroup_effects": ["group", "subgroup", "subsubgroup"],
         }
     )
-    # Only name dims whose coords exist (e.g. not if features were built by
-    # hand without extract_features).
-    dims = {k: v for k, v in dims.items() if all(d in coords for d in v)}
     return coords, dims
 
 
