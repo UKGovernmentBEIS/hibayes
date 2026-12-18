@@ -4,7 +4,7 @@ Each round draws every parameter from a model's priors, simulates an outcome
 from them, and fits the model to it. Over many rounds the rank of the true
 value among the posterior draws is uniform if the posterior is right: neither
 biased, nor too narrow, nor too wide. Hundreds of fits per model, so these
-run only with ``--runcalibration``. The scoring itself is tested on every run.
+run only with ``--runslow``. The scoring itself is tested on every run.
 """
 
 from __future__ import annotations
@@ -218,7 +218,7 @@ CALIBRATED = {
 }
 
 
-@pytest.mark.calibration
+@pytest.mark.slow
 @pytest.mark.parametrize("name", CALIBRATED)
 def test_built_in_model_is_calibrated(name):
     model, features = CALIBRATED[name]

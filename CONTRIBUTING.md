@@ -33,14 +33,15 @@ Maintainers can choose a minor or major version explicitly. To do so, put `Relea
 
 `pytest` runs the fast suite, which is what every push and pull request runs.
 
-Two groups of statistical tests are skipped by default because they fit models:
+Statistical tests that fit models are marked `slow` and skipped by default. `pytest -m slow --runslow` runs them (about 40 minutes):
 
-| Marker | Run with | What it covers | Scheduled |
-|---|---|---|---|
-| `slow` | `pytest -m slow --runslow` | Parameter recovery for every built-in model and through the pipeline (`tests/test_parameter_recovery.py`); checks reach the right verdict and model comparison picks the right model (`tests/test_check_correctness.py`) | nightly |
-| `calibration` | `pytest -m calibration --runcalibration` | Simulation-based calibration (`tests/test_calibration.py`): 200 simulate-and-refit rounds per model, testing that the truth's rank in the posterior is uniform | weekly |
+| File | What it covers |
+|---|---|
+| `tests/test_parameter_recovery.py` | Parameter recovery for every built-in model and through the pipeline |
+| `tests/test_check_correctness.py` | Checks reach the right verdict and model comparison picks the right model |
+| `tests/test_calibration.py` | Simulation-based calibration: 200 simulate-and-refit rounds per model, testing that the truth's rank in the posterior is uniform |
 
-Both scheduled workflows run only if `src`, `tests`, `pyproject.toml` or `uv.lock` changed since they last passed, and can be started by hand for any branch.
+A nightly workflow runs them, but only if `src`, `tests`, `pyproject.toml` or `uv.lock` changed since it last passed. It can be started by hand for any branch.
 
 The recovery tests simulate data at known parameter values, fit, and check the posterior finds those values:
 
@@ -57,6 +58,7 @@ Run the slow tests when you change a model, a processor, a checker, a table comm
 
 ```bash
 pytest -m slow --runslow
+pytest -m slow --runslow --deselect tests/test_calibration.py   # skip the longest part
 pytest tests/test_parameter_recovery.py --runslow -k two_level
 pytest tests/test_parameter_recovery.py --runslow -k pipeline
 ```

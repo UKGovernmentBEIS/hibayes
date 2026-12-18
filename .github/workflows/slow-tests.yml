@@ -1,7 +1,7 @@
 name: Slow tests
 
-# Statistical tests that fit models (tests marked `slow`): parameter recovery
-# and check verdicts. Too long for every push and
+# Statistical tests that fit models (tests marked `slow`): parameter recovery,
+# check verdicts and simulation-based calibration. Too long for every push and
 # pull request, so they run nightly, and only when something that can change
 # their result has changed since they last passed. They use the locked
 # dependencies and fixed seeds, so an unchanged checkout gives the same result.
@@ -23,7 +23,7 @@ jobs:
   slow:
     name: Pytest (slow)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
         with:
