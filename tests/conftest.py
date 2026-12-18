@@ -11,6 +11,24 @@ from hibayes.ui import ModellingDisplay
 from hibayes.utils.logger import close_session_log
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--runslow",
+        action="store_true",
+        default=False,
+        help="also run tests marked slow (parameter recovery fits)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--runslow"):
+        return
+    skip_slow = pytest.mark.skip(reason="slow test: run with --runslow")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(skip_slow)
+
+
 @pytest.fixture(autouse=True)
 def isolated_logging(tmp_path_factory, monkeypatch):
     """Keep persistent logs out of the user's log directory and restore the
