@@ -28,3 +28,39 @@ Every automatic release advances the patch number once. Starting from `1.0.0`, a
 Release Please opens or updates a release PR as changes land on `main`. A maintainer reviews the proposed version and notes, then merges that PR when ready to create the version tag and GitHub release. The same workflow then builds the package and publishes it to [PyPI](https://pypi.org/project/hibayes/).
 
 Maintainers can choose a minor or major version explicitly. To do so, put `Release-As: 1.1.0` or `Release-As: 2.0.0` on its own line after a blank line in the body of a commit that lands on `main`. Check that the release PR proposes the requested version. After `2.0.0`, the next automatic release is `2.0.1`.
+
+## Tests
+
+`pytest` runs the fast suite, which is what every push and pull request runs.
+
+Statistical tests that fit models are marked `slow` and skipped by default. `pytest -m slow --runslow` runs them (about 40 minutes):
+
+| File | What it covers |
+|---|---|
+| `tests/test_parameter_recovery.py` | Parameter recovery for every built-in model and through the pipeline |
+| `tests/test_check_correctness.py` | Checks reach the right verdict and model comparison picks the right model |
+| `tests/test_calibration.py` | Simulation-based calibration: 200 simulate-and-refit rounds per model, testing that the truth's rank in the posterior is uniform |
+
+A nightly workflow runs them, but only if `src`, `tests`, `pyproject.toml` or `uv.lock` changed since it last passed. It can be started by hand for any branch.
+
+The recovery tests simulate data at known parameter values, fit, and check the posterior finds those values:
+
+- model cases pass a built-in model its feature arrays directly, testing the model code and the fit;
+- pipeline cases start from a raw table (one from Inspect eval logs written to disk) and run the processors and model named in a config, then look the truths up by label in the posterior and in the reported tables. They test counting, category order, reference categories, standardising, posterior labels and the communicators' tables as well.
+
+The calibration tests ask a different question: when a model's own assumptions hold exactly, are its posteriors honest? Each round draws every parameter from the model's priors, simulates an outcome from them, fits, and records where the true value falls among the posterior draws (its rank). Over 200 rounds a correct posterior gives ranks spread evenly between 0 and 1, and 90% intervals that hold the truth 90% of the time. The tests fail on intervals that miss too often, estimates that run high or low, or ranks that are not evenly spread.
+
+The two are complementary. Recovery uses a simulator written independently from the model's story, so it catches model code that disagrees with its story and mistakes anywhere in the pipeline, but with two fits per case it cannot see a small bias. Calibration uses the model as its own simulator, so it catches subtle bias and wrong interval widths, but not a model that is wrong in the same way on both sides. Calibration covers `two_level_group_binomial`, `linear_group_binomial` and `accuracy_comparison`.
+
+The remaining statistical tests are fast and run on every push: `tests/test_load_correctness.py` writes Inspect logs to disk and checks the loaded table answer by answer, and `tests/test_split_correctness.py` traces every value after a train/test split back to its row.
+
+Run the slow tests when you change a model, a processor, a checker, a table communicator or the fitting code:
+
+```bash
+pytest -m slow --runslow
+pytest -m slow --runslow --deselect tests/test_calibration.py   # skip the longest part
+pytest tests/test_parameter_recovery.py --runslow -k two_level
+pytest tests/test_parameter_recovery.py --runslow -k pipeline
+```
+
+A new built-in model should come with a recovery case, a new processor that changes what the model sees with a pipeline case, and a new checker with a test that it fails when it should.

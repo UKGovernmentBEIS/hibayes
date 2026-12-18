@@ -1,0 +1,71 @@
+name: Slow tests
+
+# Statistical tests that fit models (tests marked `slow`): parameter recovery,
+# check verdicts and simulation-based calibration. Too long for every push and
+# pull request, so they run nightly, and only when something that can change
+# their result has changed since they last passed. They use the locked
+# dependencies and fixed seeds, so an unchanged checkout gives the same result.
+# Run the workflow by hand to test a branch or to force a run.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: slow-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  slow:
+    name: Pytest (slow)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check for changes since the last passing run
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = "schedule" ]; then
+            # A nightly run that was skipped also counts as passing: it was
+            # skipped because nothing had changed since a run that passed.
+            last=$(gh run list --workflow slow-tests.yml --branch "$BRANCH" \
+              --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)
+            if [ -n "$last" ] && git cat-file -e "$last^{commit}" 2>/dev/null \
+              && git diff --quiet "$last" HEAD -- src tests pyproject.toml uv.lock; then
+              echo "Nothing relevant changed since $last passed; skipping."
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        if: steps.changes.outputs.run == 'true'
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        if: steps.changes.outputs.run == 'true'
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        if: steps.changes.outputs.run == 'true'
+        run: uv sync --frozen --extra dev
+
+      - name: Run slow tests
+        if: steps.changes.outputs.run == 'true'
+        env:
+          MPLBACKEND: Agg
+        run: uv run --frozen pytest -m slow --runslow --durations=0

@@ -54,7 +54,7 @@ Every hibayes model carries a **story**: a short numbered list, in plain languag
 
 **What a story is not.** It is a hypothesis, not a description of reality; no eval satisfies it exactly, and the question is whether the departures matter for the estimand. It describes structure, not numbers: priors are mentioned only when one encodes a substantive assumption. And it is descriptive unless it says otherwise — if the user wants a causal reading ("the system prompt *raises* the score"), that is a stronger claim the model alone does not justify, and the story should say what is being assumed to license it.
 
-**A story you can simulate from is a story you can test.** The standard for completeness is that someone could generate fake data from it. Do that for any custom model: simulate from the story with known parameters, fit, and check the parameters come back.
+**A story you can simulate from is a story you can test.** The standard for completeness is that someone could generate fake data from it. Do that for any custom model: simulate from the story with known parameters, fit, and check the parameters come back. "Parameter recovery" below says how.
 
 ## When the question is too vague to model: ask
 
@@ -218,7 +218,18 @@ Never report estimates from a fit with failing convergence checks, and never "fi
 
 ## Custom models: the same discipline applies
 
-When the built-ins don't fit the generative story, write a NumPyro model (mechanics in `running-hibayes`). **Write its story first and get the user to agree it, then write code that matches it line for line**: each statement should correspond to a `numpyro.sample` site and each site to a statement, and the story goes in `@model(story="...")`. Inherit the house style: **non-centered hierarchies** (`z ~ Normal(0,1)`, `effect = mu + sigma * z`), **explicit weakly-regularizing priors as builder kwargs** (so the config can sweep them), `numpyro.deterministic` for every quantity you'll plot, `check_features` up front. Then run it through the *entire* loop — prior predictive first, parameter recovery on simulated data, full diagnostics — before believing anything it says about real data.
+When the built-ins don't fit the generative story, write a NumPyro model (mechanics in `running-hibayes`). **Write its story first and get the user to agree it, then write code that matches it line for line**: each statement should correspond to a `numpyro.sample` site and each site to a statement, and the story goes in `@model(story="...")`. Inherit the house style: **non-centered hierarchies** (`z ~ Normal(0,1)`, `effect = mu + sigma * z`), **explicit weakly-regularizing priors as builder kwargs** (so the config can sweep them), `numpyro.deterministic` for every quantity you'll plot, `check_features` up front. Then run it through the *entire* loop — prior predictive first, parameter recovery ("Parameter recovery" below), full diagnostics — before believing anything it says about real data.
+
+## Parameter recovery: does the pipeline find values you planted?
+
+For a custom model, test whether the code says what its story says, and with it everything before the model (column mapping, grouping, category order, reference category, standardising). That needs a second, independent statement of the story:
+
+1. Write a short NumPy script that generates a table shaped like the user's raw data **from the story, not from the model code**: choose true values, draw each level of the story in turn, and write one row per answer with the same column names and text labels as the real data. Do not import the model. Shuffle the rows and use labels whose alphabetical order differs from the order you generated them in.
+2. Save it as CSV and run the user's real config on it, changing only the data source (`data_loader.paths.extracted_data`).
+3. Compare the reported estimates with the values you chose, **by label**: each planted value should sit inside its interval, and the interval should be narrow enough for that to mean something. With effect coding, remember effects are departures from the mean and sum to zero; with a standardised predictor, a planted slope per raw unit is reported as slope × the predictor's standard deviation.
+4. A planted value outside its interval is a finding. Work out which statement of the story the code breaks, or which processing step moved the value, before touching real data.
+
+Tell the user what was planted and what came back; a table of "true, estimate, interval" per parameter is the clearest evidence a non-Bayesian can be given that the pipeline works. The package's own test suite does exactly this for every built-in model (`tests/test_parameter_recovery.py`), and is a source of worked simulators.
 
 ## Pre-report checklist
 
@@ -227,6 +238,7 @@ Before presenting results, confirm — and if any box fails, that's the finding 
 - [ ] Estimand stated — confirmed with the user, or chosen under explicit license and flagged as chosen; model structure follows from a generative story (not from "it's the default"), and the user has read the chosen model's story and accepted, or knowingly waived, each statement
 - [ ] Ordinal outcomes got cutpoints; the pooling choice (flat or hierarchical) is stated with its reason, and repeated measurements are aggregated or modelled either way
 - [ ] Prior predictive plot inspected and priors adjusted/justified; sensitivity checked if conclusions are close
+- [ ] Custom model: values planted in an independent simulation of its story come back
 - [ ] Zero divergences; R-hat, ESS, BFMI pass; traces inspected
 - [ ] Posterior predictive plot inspected against the observed data
 - [ ] Variants compared with LOO/WAIC *with SEs*; Pareto k warnings investigated
