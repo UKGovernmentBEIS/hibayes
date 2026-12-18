@@ -511,6 +511,17 @@ def ordered_logistic_model(
     return model
 
 
+def _three_level_coords_and_dims(coords, dims):
+    """Dims of the nested effects, which are indexed by every level above them."""
+    dims.update(
+        {
+            "subgroup_effects": ["group", "subgroup"],
+            "subsubgroup_effects": ["group", "subgroup", "subsubgroup"],
+        }
+    )
+    return coords, dims
+
+
 @model(
     story="""
     1. There is one overall log-odds of success.
@@ -632,6 +643,7 @@ def three_level_group_binomial(
             obs=features["obs"],
         )
 
+    model.coords_and_dims = _three_level_coords_and_dims
     return model
 
 
@@ -748,6 +760,7 @@ def three_level_group_binomial_exponential(
             obs=features["obs"],
         )
 
+    model.coords_and_dims = _three_level_coords_and_dims
     return model
 
 
