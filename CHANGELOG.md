@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.5](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.4...v1.0.5) (2026-12-18)
+
+
+### Bug Fixes
+
+* **model:** fix crash and wrong effect labels in three-level binomial models ([#133](https://github.com/UKGovernmentBEIS/hibayes/issues/133)) ([26b09d8](https://github.com/UKGovernmentBEIS/hibayes/commit/26b09d82b8d92333f3003019faf8f93e0f0cd064))
+
 ## [1.0.4](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.3...v1.0.4) (2026-12-13)
 
 
