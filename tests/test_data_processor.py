@@ -1161,6 +1161,25 @@ class TestGroupby:
         call_args = mock_display.logger.info.call_args[0][0]
         assert "Grouping data by: ['model', 'task']" in call_args
 
+    @pytest.mark.parametrize("scores", [(0.5, 0.5), (0.25, 0.75), (-1, 2)])
+    def test_groupby_rejects_invalid_trials_even_when_sum_is_one(self, scores):
+        data = pd.DataFrame({"model": ["a", "a"], "score": scores})
+        state = AnalysisState(data=data)
+        with pytest.raises(ValueError, match="0/1"):
+            groupby(groupby_columns=["model"])(state)
+
+    def test_groupby_only_validates_counted_scores(self):
+        data = pd.DataFrame(
+            {"model": [None, "a", "a", "a"], "score": [0.5, 1.0, None, 0.0]}
+        )
+        state = AnalysisState(data=data)
+        result = groupby(groupby_columns=["model"], dropna=True)(state)
+        assert result.processed_data["n_total"].tolist() == [2]
+        assert result.processed_data["n_correct"].tolist() == [1]
+
+        with pytest.raises(ValueError, match="0/1"):
+            groupby(groupby_columns=["model"], dropna=False)(AnalysisState(data=data))
+
     def test_groupby_single_column(self, sample_binomial_data: pd.DataFrame):
         """Test groupby with single column."""
         data = sample_binomial_data
