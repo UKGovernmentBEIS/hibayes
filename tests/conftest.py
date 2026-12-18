@@ -11,22 +11,35 @@ from hibayes.ui import ModellingDisplay
 from hibayes.utils.logger import close_session_log
 
 
+# Markers for tests too long to run on every push, and the option that runs
+# each of them.
+OPT_IN_MARKERS = {
+    "slow": ("--runslow", "fits models: parameter recovery and check verdicts"),
+    "calibration": (
+        "--runcalibration",
+        "hundreds of fits per model: simulation-based calibration",
+    ),
+}
+
+
 def pytest_addoption(parser):
-    parser.addoption(
-        "--runslow",
-        action="store_true",
-        default=False,
-        help="also run tests marked slow (parameter recovery fits)",
-    )
+    for marker, (option, what) in OPT_IN_MARKERS.items():
+        parser.addoption(
+            option,
+            action="store_true",
+            default=False,
+            help=f"also run tests marked {marker} ({what})",
+        )
 
 
 def pytest_collection_modifyitems(config, items):
-    if config.getoption("--runslow"):
-        return
-    skip_slow = pytest.mark.skip(reason="slow test: run with --runslow")
-    for item in items:
-        if "slow" in item.keywords:
-            item.add_marker(skip_slow)
+    for marker, (option, _) in OPT_IN_MARKERS.items():
+        if config.getoption(option):
+            continue
+        skip = pytest.mark.skip(reason=f"{marker} test: run with {option}")
+        for item in items:
+            if marker in item.keywords:
+                item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)

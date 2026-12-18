@@ -75,7 +75,8 @@ docs = [
 # editable install pointing at a different checkout (e.g. a git worktree).
 pythonpath = ["src"]
 markers = [
-    "slow: long-running statistical tests (parameter recovery); skipped unless pytest is run with --runslow",
+    "slow: tests that fit models (parameter recovery, check verdicts); skipped unless pytest is run with --runslow",
+    "calibration: simulation-based calibration, hundreds of fits per model; skipped unless pytest is run with --runcalibration",
 ]
 
 [project.scripts]

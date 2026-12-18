@@ -38,22 +38,22 @@ unless pytest is run with ``--runslow``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Callable, Union
+import itertools
+import tempfile
+from pathlib import Path
 
-import arviz as az
-import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from numpyro.infer import Predictive
 from scipy.special import expit
-from scipy.stats import binom
 
-from hibayes.analysis_state import AnalysisState, ModelAnalysisState
-from hibayes.model import ModelConfig, ModelsToRunConfig, fit, model_coords_and_dims
+from hibayes.communicate import (
+    binomial_estimands_table,
+    comparison_summary,
+    summary_table,
+)
 from hibayes.model.models import (
     accuracy_comparison,
     group_beta_binomial,
@@ -64,77 +64,22 @@ from hibayes.model.models import (
     three_level_group_binomial_exponential,
     two_level_group_binomial,
 )
-from hibayes.platform import PlatformConfig
-from hibayes.process import ProcessConfig
+
+from .recovery_utils import (
+    SEEDS,
+    TAIL,
+    Case,
+    analysis_state_of,
+    by_label,
+    load_logs,
+    recovery_problems,
+    run_processors,
+    scrambled_labels,
+    shuffled,
+    write_log,
+)
 
 pytestmark = pytest.mark.slow
-
-SEEDS = (0, 1)
-# Chance that a correct model puts one true value outside its interval, or
-# fails one coverage check.
-TAIL = 0.001
-# Posterior sd must be below this fraction of the prior sd.
-MAX_SD_RATIO = 0.5
-MAX_RHAT = 1.01
-# Vectors at least this long also get the 90% coverage check.
-LONG = 20
-
-FIT = {"samples": 1500, "warmup": 1000, "chains": 4, "progress_bar": False}
-
-# A quantity is a posterior variable's name, or a function of the draws.
-Quantity = Union[str, Callable[[xr.Dataset], xr.DataArray]]
-
-
-@dataclass
-class Truth:
-    """A known value and how to read the matching quantity from the draws.
-
-    A NumPy ``value`` is compared in the order the model holds it. A labelled
-    ``value`` (see ``by_label``) is matched to the draws by coordinate.
-    """
-
-    value: Union[np.ndarray, xr.DataArray]
-    quantity: Quantity
-
-    def draws(self, samples: xr.Dataset) -> np.ndarray:
-        """Draws of the quantity, shape (num_draws, value.size)."""
-        found = (
-            self.quantity(samples)
-            if callable(self.quantity)
-            else samples[self.quantity]
-        )
-        if isinstance(self.value, xr.DataArray):
-            found = found.sel({dim: self.value[dim].values for dim in self.value.dims})
-            found = found.transpose("chain", "draw", *self.value.dims)
-        else:
-            found = found.transpose("chain", "draw", ...)
-        return found.values.reshape(found.sizes["chain"] * found.sizes["draw"], -1)
-
-
-@dataclass
-class Case:
-    model: Callable
-    features: dict
-    truths: dict[str, Truth] = field(default_factory=dict)
-    coords: dict | None = None
-    dims: dict | None = None
-    fit: dict = field(default_factory=lambda: dict(FIT))
-
-    def expect(self, name: str, value, quantity: Quantity | None = None) -> None:
-        if not isinstance(value, xr.DataArray):
-            value = np.asarray(value, dtype=float)
-        self.truths[name] = Truth(value, quantity or name)
-
-
-def by_label(**dims: dict) -> xr.DataArray:
-    """A truth for each label: ``by_label(group={"a": 0.1, "b": -0.3})``."""
-    ((dim, values),) = dims.items()
-    return xr.DataArray(
-        np.array(list(values.values()), dtype=float),
-        dims=[dim],
-        coords={dim: list(values)},
-    )
-
 
 # ---------------------------------------------------------------------------
 # Simulators: the models' stories, written independently of the model code
@@ -392,35 +337,150 @@ MODEL_CASES = [
 
 
 # ---------------------------------------------------------------------------
-# Pipeline cases: raw table -> processors -> model, truths looked up by label
+# Reports: what the communicate stage tells the user about a fit
 # ---------------------------------------------------------------------------
 
 
-def run_processors(data: pd.DataFrame, config: dict) -> Case:
-    """Process ``data`` and build the model as the pipeline stages do."""
-    state = AnalysisState(data=data)
-    for processor in ProcessConfig.from_dict(config["data_process"]).enabled_processors:
-        state = processor(state)
-    ((model, _),) = ModelsToRunConfig.from_dict(config["model"]).enabled_models
-    coords, dims = model_coords_and_dims(model, state.coords, state.dims)
-    return Case(
-        model=model,
-        features=state.features,
-        coords=coords,
-        dims=dims,
-    )
+def _row_names(name: str, value) -> list[str]:
+    """The summary table's row for each element of a truth, in order."""
+    if isinstance(value, xr.DataArray):
+        labels = [list(value[dim].values) for dim in value.dims]
+    else:
+        labels = [range(size) for size in np.shape(value)]
+    if not labels:
+        return [name]
+    return [
+        f"{name}[{', '.join(str(part) for part in parts)}]"
+        for parts in itertools.product(*labels)
+    ]
 
 
-def shuffled(rng, rows: list[dict]) -> pd.DataFrame:
-    """Rows in random order: nothing may depend on how the table is sorted."""
-    data = pd.DataFrame(rows)
-    return data.iloc[rng.permutation(len(data))].reset_index(drop=True)
+def summary_table_report(case: Case):
+    """Each truth's row of ``summary_table`` reports that quantity's posterior,
+    and so a value near the truth."""
+
+    def report(fitted) -> list:
+        state, _ = summary_table(best_model=False, round_to=6)(
+            analysis_state_of(fitted)
+        )
+        table = state.communicate_item(f"model_{fitted.model_name}_summary")
+        posterior = fitted.inference_data.posterior
+        problems = []
+        for name, truth in case.truths.items():
+            if callable(truth.quantity):
+                continue
+            draws = truth.draws(posterior)
+            values = np.asarray(truth.value, dtype=float).ravel()
+            for k, row in enumerate(_row_names(name, truth.value)):
+                if row not in table.index:
+                    problems.append(f"summary_table: no row '{row}'")
+                    continue
+                mean, sd = table.loc[row, "mean"], table.loc[row, "sd"]
+                if abs(mean - draws[:, k].mean()) > 1e-4:
+                    problems.append(
+                        f"summary_table: row '{row}' reports mean {mean:.4f}, but "
+                        f"the posterior mean of that quantity is "
+                        f"{draws[:, k].mean():.4f}"
+                    )
+                if abs(mean - values[k]) > 5 * sd + 1e-9:
+                    problems.append(
+                        f"summary_table: row '{row}' reports {mean:.3f} "
+                        f"(sd {sd:.3f}); the truth is {values[k]:.3f}"
+                    )
+        return problems
+
+    return report
 
 
-def scrambled_labels(rng, prefix: str, count: int) -> list[str]:
-    """Labels whose alphabetical order is unrelated to the order they are
-    simulated in."""
-    return [f"{prefix}-{code:03d}" for code in rng.permutation(count)]
+def estimands_report(truths: dict[str, float]):
+    """``binomial_estimands_table`` reports probabilities that match the
+    simulation's."""
+
+    def report(fitted) -> list:
+        state, _ = binomial_estimands_table(credible_interval=1 - TAIL)(
+            analysis_state_of(fitted)
+        )
+        table = state.communicate_item(f"model_{fitted.model_name}_binomial_estimands")
+        problems = []
+        for estimand, truth in truths.items():
+            lower, upper = table.loc[estimand, ["ci_lower", "ci_upper"]]
+            if not lower <= truth <= upper:
+                problems.append(
+                    f"binomial_estimands_table: {estimand} reported as "
+                    f"[{lower:.3f}, {upper:.3f}]; the truth is {truth:.3f}"
+                )
+            if upper - lower > 0.3:
+                problems.append(
+                    f"binomial_estimands_table: {estimand} interval "
+                    f"[{lower:.3f}, {upper:.3f}] is too wide to test anything"
+                )
+        return problems
+
+    return report
+
+
+def comparison_report(accuracy: xr.DataArray, reference: str):
+    """``comparison_summary`` reports each model's accuracy and its difference
+    from the reference, per benchmark and averaged, matching the simulation.
+
+    ``accuracy`` is the true accuracy by benchmark and model.
+    """
+
+    def report(fitted) -> list:
+        state, _ = comparison_summary(credible_mass=1 - TAIL)(analysis_state_of(fitted))
+        table = state.communicate_item("comparison_summary")
+        lower = next(c for c in table.columns if c.endswith("lower"))
+        upper = next(c for c in table.columns if c.endswith("upper"))
+        problems = []
+        groups = {str(b): accuracy.sel(benchmark=b) for b in accuracy.benchmark.values}
+        groups["average over groups"] = accuracy.mean("benchmark")
+        for group, truth in groups.items():
+            for other in [m for m in accuracy.model.values if m != reference]:
+                where = f"comparison_summary [{group}, {other} vs {reference}]"
+                rows = table[
+                    (table["group"] == group)
+                    & (table["compared"] == other)
+                    & (table["reference"] == reference)
+                ]
+                if len(rows) != 1:
+                    problems.append(f"{where}: {len(rows)} rows, expected 1")
+                    continue
+                row = rows.iloc[0]
+                true_ref = float(truth.sel(model=reference))
+                true_other = float(truth.sel(model=other))
+                difference = true_other - true_ref
+                if not row[lower] <= difference <= row[upper]:
+                    problems.append(
+                        f"{where}: difference reported as [{row[lower]:.3f}, "
+                        f"{row[upper]:.3f}]; the truth is {difference:.3f}"
+                    )
+                if row["interval width"] > 0.3:
+                    problems.append(f"{where}: interval too wide to test anything")
+                for column, true_value in [
+                    ("accuracy reference", true_ref),
+                    ("accuracy compared", true_other),
+                ]:
+                    if abs(row[column] - true_value) > 0.05:
+                        problems.append(
+                            f"{where}: {column} reported as {row[column]:.3f}; "
+                            f"the truth is {true_value:.3f}"
+                        )
+                if abs(difference) > 0.1:
+                    said = row["P(compared better)"]
+                    probability = float(said.lstrip("<> "))
+                    if (probability > 0.5) != (difference > 0):
+                        problems.append(
+                            f"{where}: P(compared better) reported as {said}; "
+                            f"the true difference is {difference:+.3f}"
+                        )
+        return problems
+
+    return report
+
+
+# ---------------------------------------------------------------------------
+# Pipeline cases: raw table -> processors -> model, truths looked up by label
+# ---------------------------------------------------------------------------
 
 
 def counted_groups_pipeline(rng) -> Case:
@@ -428,11 +488,12 @@ def counted_groups_pipeline(rng) -> Case:
     mu, sigma = 0.5, 0.8
     tasks = scrambled_labels(rng, "task", 60)
     effects = dict(zip(tasks, mu + sigma * rng.standard_normal(len(tasks))))
+    # Tasks differ in how many trials they have.
+    trials = {task: int(rng.integers(100, 300)) for task in tasks}
     rows = [
         {"task": task, "correct": int(outcome)}
         for task, effect in effects.items()
-        # Tasks differ in how many trials they have.
-        for outcome in rng.random(rng.integers(100, 300)) < expit(effect)
+        for outcome in rng.random(trials[task]) < expit(effect)
     ]
     config = {
         "data_process": {
@@ -458,6 +519,26 @@ def counted_groups_pipeline(rng) -> Case:
     case.expect("overall_mean", mu)
     case.expect("sigma_group", sigma)
     case.expect("group_effects", by_label(group=effects))
+
+    rates = expit(np.array(list(effects.values())))
+    weights = np.array([trials[task] for task in effects], dtype=float)
+    z = np.linspace(-10, 10, 200_001)
+    density = np.exp(-z * z / 2)
+    case.reports.append(
+        estimands_report(
+            {
+                "median_group_probability": float(expit(mu)),
+                "evaluated_group_mean_probability": float(rates.mean()),
+                "evaluated_trial_mean_probability": float(
+                    (rates * weights).sum() / weights.sum()
+                ),
+                # The average rate over the whole population of tasks.
+                "population_mean_probability": float(
+                    (expit(mu + sigma * z) * density).sum() / density.sum()
+                ),
+            }
+        )
+    )
     return case
 
 
@@ -661,6 +742,12 @@ def paired_comparison_pipeline(rng) -> Case:
     )
     item_sigma = {"squad": 1.5, "arc": 0.8}
     rows = []
+    # Each model's chance of a correct answer, per benchmark and item.
+    chance = xr.DataArray(
+        np.zeros((len(baseline), 3, 250)),
+        dims=["benchmark", "model", "task"],
+        coords={"benchmark": list(baseline), "model": [reference] + others},
+    )
     for benchmark in baseline:
         for task in range(250):
             offset = item_sigma[benchmark] * rng.standard_normal()
@@ -673,6 +760,9 @@ def paired_comparison_pipeline(rng) -> Case:
                             model_contrast=f"{name} - {reference}",
                         )
                     )
+                chance.loc[
+                    {"benchmark": benchmark, "model": name, "task": task}
+                ] = expit(logit)
                 for outcome in rng.random(2) < expit(logit):
                     rows.append(
                         {
@@ -713,6 +803,59 @@ def paired_comparison_pipeline(rng) -> Case:
     case.expect("baseline", by_label(benchmark=baseline))
     case.expect("difference", difference)
     case.expect("item_sigma", by_label(benchmark=item_sigma))
+    case.reports.append(comparison_report(chance.mean("task"), reference))
+    return case
+
+
+def eval_logs_pipeline(rng) -> Case:
+    """Inspect eval logs on disk -> load stage -> processors -> model.
+
+    Two AI models answer the same items twice. Scores are written as Inspect
+    writes them ("C" and "I"), one log per AI model.
+    """
+    baseline, difference, item_sigma = 0.4, 0.7, 1.2
+    reference, other = "zeta-1", "alpha-2"
+    items = scrambled_labels(rng, "q", 300)
+    offsets = item_sigma * rng.standard_normal(len(items))
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for provider, name, shift in [
+            ("openai", reference, 0.0),
+            ("anthropic", other, difference),
+        ]:
+            answers = [
+                (
+                    item,
+                    epoch,
+                    "C" if rng.random() < expit(baseline + shift + offset) else "I",
+                )
+                for item, offset in zip(items, offsets)
+                for epoch in (1, 2)
+            ]
+            paths.append(Path(folder) / f"{name}.eval")
+            write_log(paths[-1], f"{provider}/{name}", "bench", answers)
+        data = load_logs(paths)
+    config = {
+        "data_process": {
+            "processors": [
+                {"map_columns": {"column_mapping": {"task": "item"}}},
+                {
+                    "extract_features": {
+                        "categorical_features": ["model", "item"],
+                        "reference_categories": {"model": reference},
+                    }
+                },
+                {"extract_observed_feature": {"feature_name": "score"}},
+            ]
+        },
+        "model": {"models": [{"name": "accuracy_comparison"}]},
+    }
+    case = run_processors(data, config)
+    case.expect("baseline", baseline)
+    case.expect(
+        "difference", by_label(model_contrast={f"{other} - {reference}": difference})
+    )
+    case.expect("item_sigma", item_sigma)
     return case
 
 
@@ -722,112 +865,10 @@ PIPELINE_CASES = [
     effect_coded_pipeline,
     standardised_ordinal_pipeline,
     paired_comparison_pipeline,
+    eval_logs_pipeline,
 ]
 
 
-# ---------------------------------------------------------------------------
-# Fitting and checks
-# ---------------------------------------------------------------------------
-
-
-def posterior_draws(case: Case, seed: int) -> xr.Dataset:
-    state = ModelAnalysisState(
-        model=case.model,
-        model_config=ModelConfig.from_dict({"fit": {**case.fit, "seed": seed}}),
-        platform_config=PlatformConfig(chain_method="sequential"),
-        features=case.features,
-        coords=case.coords,
-        dims=case.dims,
-    )
-    fit(state)
-    return state.inference_data.posterior
-
-
-def prior_draws(case: Case, posterior: xr.Dataset, seed: int) -> xr.Dataset:
-    """Draws from the prior, laid out and labelled like the posterior."""
-    samples = Predictive(case.model, num_samples=4000)(
-        jax.random.PRNGKey(seed), {**case.features, "obs": None}
-    )
-    labels = {
-        name: coord
-        for name, coord in posterior.coords.items()
-        if name not in ("chain", "draw")
-    }
-    return xr.Dataset(
-        {
-            name: (posterior[name].dims, np.asarray(samples[name])[None])
-            for name in posterior.data_vars
-            if name in samples
-        },
-        coords=labels,
-    )
-
-
-def check_truth(
-    name: str, truth: Truth, posterior: xr.Dataset, prior: xr.Dataset
-) -> list:
-    """Reasons this truth was not recovered (empty if it was)."""
-    problems = []
-    post = truth.draws(posterior)
-    pre = truth.draws(prior)
-    value = np.asarray(truth.value, dtype=float).ravel()
-    assert (
-        post.shape[1] == value.size
-    ), f"{name}: {post.shape[1]} values, {value.size} truths"
-
-    # Elements fixed by the coding (a reference level at zero) have no prior
-    # spread and nothing to learn.
-    free = pre.std(axis=0) > 0
-    if free.any():
-        ratio = post[:, free].std(axis=0).mean() / pre[:, free].std(axis=0).mean()
-        if ratio > MAX_SD_RATIO:
-            problems.append(
-                f"{name}: posterior sd is {ratio:.2f} of the prior sd "
-                f"(limit {MAX_SD_RATIO}); the data barely informed it"
-            )
-
-    lo, hi = np.quantile(post, [TAIL / 2, 1 - TAIL / 2], axis=0)
-    missed = int(((value < lo) | (value > hi)).sum())
-    # A scalar or short vector must be inside every interval. A long vector
-    # is allowed the few misses a correct model would produce by chance.
-    allowed = int(binom.isf(TAIL, value.size, TAIL)) if value.size >= LONG else 0
-    if missed > allowed:
-        worst = np.argmax(
-            np.abs(post.mean(axis=0) - value) / (post.std(axis=0) + 1e-12)
-        )
-        problems.append(
-            f"{name}: {missed} of {value.size} truths outside the central "
-            f"{1 - TAIL:.1%} interval (allowed {allowed}); e.g. element "
-            f"{worst}: truth {value[worst]:.3f}, interval "
-            f"[{lo[worst]:.3f}, {hi[worst]:.3f}]"
-        )
-
-    if value.size >= LONG:
-        lo, hi = np.quantile(post, [0.05, 0.95], axis=0)
-        covered = int(((value >= lo) & (value <= hi)).sum())
-        needed = int(binom.ppf(TAIL, value.size, 0.9))
-        if covered < needed:
-            problems.append(
-                f"{name}: 90% intervals cover {covered} of {value.size} truths "
-                f"(need at least {needed})"
-            )
-    return problems
-
-
-def recovery_problems(case: Case, seed: int) -> list:
-    posterior = posterior_draws(case, seed)
-    prior = prior_draws(case, posterior, seed)
-    rhat = az.rhat(posterior)
-    worst_rhat = max(float(rhat[name].max()) for name in rhat.data_vars)
-    problems = []
-    if not worst_rhat < MAX_RHAT:
-        problems.append(f"chains disagree: largest R-hat is {worst_rhat:.3f}")
-    for name, truth in case.truths.items():
-        problems += check_truth(name, truth, posterior, prior)
-    return problems
-
-
-# R-hat of a value fixed by the coding (a reference level at zero) is 0 / 0.
 @pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
 @pytest.mark.parametrize("seed", SEEDS)
 @pytest.mark.parametrize(
@@ -835,5 +876,6 @@ def recovery_problems(case: Case, seed: int) -> list:
 )
 def test_recovers_parameters(build, seed):
     case = build(np.random.default_rng(seed))
+    case.reports.append(summary_table_report(case))
     problems = recovery_problems(case, seed)
     assert not problems, "\n".join(problems)
