@@ -33,7 +33,9 @@ MAX_RHAT = 1.01
 # Vectors at least this long also get the 90% coverage check.
 LONG = 20
 
-FIT = {"samples": 1500, "warmup": 1000, "chains": 4, "progress_bar": False}
+# Enough draws that R-hat's own sampling noise stays well below MAX_RHAT: at
+# 1500 a correct fit can exceed it for slowly mixing parameters.
+FIT = {"samples": 4000, "warmup": 1000, "chains": 4, "progress_bar": False}
 
 # A quantity is a posterior variable's name, or a function of the draws.
 Quantity = Union[str, Callable[[xr.Dataset], xr.DataArray]]

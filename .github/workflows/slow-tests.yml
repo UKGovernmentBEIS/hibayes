@@ -4,7 +4,8 @@ name: Slow tests
 # check verdicts and simulation-based calibration. Too long for every push and
 # pull request, so they run nightly, and only when something that can change
 # their result has changed since they last passed. They use the locked
-# dependencies and fixed seeds, so an unchanged checkout gives the same result.
+# dependencies and fixed seeds, but results can still differ slightly between
+# machines, so checks need some margin.
 # Run the workflow by hand to test a branch or to force a run.
 on:
   schedule:
