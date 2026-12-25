@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import jax.numpy as jnp
@@ -19,6 +22,7 @@ from hibayes.process import (
     extract_observed_feature,
     groupby,
     map_columns,
+    merge_scout_results,
     process,
 )
 from hibayes.process.utils import infer_jax_dtype
@@ -1219,6 +1223,75 @@ class TestGroupby:
 
         # Index should be reset (default integer index)
         assert list(result.processed_data.index) == [0, 1]
+
+
+class TestMergeScoutResults:
+    """Test merge_scout_results processor."""
+
+    @pytest.fixture
+    def merge(self, monkeypatch):
+        """Run the processor on given Scout results; inspect-scout is optional."""
+
+        def run(data: dict, results: dict, **kwargs) -> pd.DataFrame:
+            scan = SimpleNamespace(scanners={"judge": pd.DataFrame(results)})
+            fake_scout = SimpleNamespace(scan_results_df=lambda path: scan)
+            monkeypatch.setitem(sys.modules, "inspect_scout", fake_scout)
+            processor = merge_scout_results(
+                scout_scan_path="scan", scanner_name="judge", **kwargs
+            )
+            return processor(AnalysisState(data=pd.DataFrame(data))).processed_data
+
+        return run
+
+    def test_one_result_per_sample_adds_columns(self, merge):
+        merged = merge(
+            {"transcript_id": ["a", "b", "c"], "score": [1, 0, 0]},
+            {"transcript_id": ["b", "a", "c"], "value": [2, 1, 3]},
+        )
+        assert merged["score"].tolist() == [1, 0, 0]
+        assert merged["judge_value"].tolist() == [1, 2, 3]
+
+    def test_several_results_for_a_sample_raise(self, merge):
+        """A scanner that runs on every message gives several rows per transcript."""
+        with pytest.raises(ValueError, match="more than one result") as excinfo:
+            merge(
+                {"transcript_id": ["a", "b", "c"], "score": [1, 0, 0]},
+                {"transcript_id": ["a", "a", "b", "b", "b", "c"], "value": [1] * 6},
+            )
+        message = str(excinfo.value)
+        assert "'judge'" in message
+        assert "2 value(s) of 'transcript_id'" in message
+        assert "'a'" in message
+
+    def test_repeated_results_that_match_no_sample_are_ignored(self, merge):
+        merged = merge(
+            {"transcript_id": ["a", "b"], "score": [1, 0]},
+            {"transcript_id": ["a", "z", "z", None, None], "value": [1, 2, 3, 4, 5]},
+        )
+        assert merged["score"].tolist() == [1, 0]
+        assert merged["judge_value"].fillna(0).tolist() == [1, 0]
+
+    @pytest.mark.parametrize("missing", [None, np.nan])
+    def test_missing_join_values_on_both_sides_raise(self, merge, missing):
+        """pandas matches missing keys with each other, whether None or NaN."""
+        with pytest.raises(ValueError, match="1 value.* of 'transcript_id'"):
+            merge(
+                {"transcript_id": np.array(["a", None], dtype=object), "score": [1, 0]},
+                {
+                    "transcript_id": np.array(["a", missing, missing], dtype=object),
+                    "value": [1, 2, 3],
+                },
+            )
+
+    def test_repeated_join_value_from_metadata_raises(self, merge):
+        metadata = [json.dumps({"item": item}) for item in ("a", "a", "b")]
+        with pytest.raises(ValueError, match="1 value.* of 'item'"):
+            merge(
+                {"id": ["a", "b"], "score": [1, 0]},
+                {"transcript_metadata": metadata, "value": [1, 2, 3]},
+                join_on_left="id",
+                join_on_right="item",
+            )
 
 
 class TestUtils:
