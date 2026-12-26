@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.5](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.4...v1.0.5) (2026-12-26)
+
+
+### Features
+
+* **process:** combine several Scout results per sample in merge_scout_results ([#139](https://github.com/UKGovernmentBEIS/hibayes/issues/139)) ([6c61ac6](https://github.com/UKGovernmentBEIS/hibayes/commit/6c61ac62262bc679086279c45cd073579d983148))
+
+
+### Bug Fixes
+
+* **model:** fix crash and wrong effect labels in three-level binomial models ([#133](https://github.com/UKGovernmentBEIS/hibayes/issues/133)) ([26b09d8](https://github.com/UKGovernmentBEIS/hibayes/commit/26b09d82b8d92333f3003019faf8f93e0f0cd064))
+* **process:** reject Scout results that would repeat samples in merge_scout_results ([#137](https://github.com/UKGovernmentBEIS/hibayes/issues/137)) ([cda1b69](https://github.com/UKGovernmentBEIS/hibayes/commit/cda1b69b38dd0f27f3506ea0985a0ee04f09be74))
+
 ## [1.0.4](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.3...v1.0.4) (2026-12-13)
 
 
