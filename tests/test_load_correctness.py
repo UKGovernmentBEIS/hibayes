@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
+from inspect_ai.log import read_eval_log, write_eval_log
 
 from hibayes.analysis_state import AnalysisState
 from hibayes.process import groupby
@@ -88,6 +89,33 @@ def test_every_answer_is_loaded_once_with_its_own_score(logs, loaded):
     pd.testing.assert_frame_equal(
         in_order(loaded[columns]), in_order(expected), check_dtype=False
     )
+
+
+def test_unscored_epochs_keep_their_metadata(tmp_path, caplog):
+    path = tmp_path / "partial.eval"
+    write_log(
+        path, "provider/m", "arc", [("q1", 1, "I"), ("q1", 2, "C"), ("q1", 3, "C")]
+    )
+    log = read_eval_log(str(path))
+    assert log.samples
+    log.samples[1].scores = {}
+    log.samples[2].scores = None
+    write_eval_log(log, str(path))
+
+    rows = load_logs(
+        [path],
+        extractors=[
+            "base_extractor",
+            {"score_normalizer": {"score_field": "normalised"}},
+        ],
+    ).sort_values("epoch")
+    assert "missing extractor output" not in caplog.text
+    assert rows["epoch"].tolist() == [1, 2, 3]
+    assert rows["task"].tolist() == ["q1"] * 3
+    assert rows["model"].tolist() == ["m"] * 3
+    for column in ["score", "normalised"]:
+        assert rows[column].iloc[0] == 0.0
+        assert rows[column].isna().tolist() == [False, True, True]
 
 
 def test_each_row_names_the_log_it_came_from(logs, loaded):

@@ -23,14 +23,15 @@ def base_extractor() -> Extractor:
             model_name_raw.split("/")[-1] if "/" in model_name_raw else model_name_raw
         )
 
-        # Normalize score
-        score_value = next(iter(sample.scores.values())).value
-        if score_value == "I":
-            score = 0.0
-        elif score_value == "C":
-            score = 1.0
-        else:
-            score = float(score_value)
+        score = None
+        if sample.scores:
+            score_value = next(iter(sample.scores.values())).value
+            if score_value == "I":
+                score = 0.0
+            elif score_value == "C":
+                score = 1.0
+            else:
+                score = float(score_value)
 
         # Record the log file path this sample came from
         log_path = eval_log.location
@@ -251,6 +252,9 @@ def score_normalizer(
 
     def extract(sample: EvalSample, eval_log: EvalLog) -> Dict[str, Any]:
         """Extract and normalize score."""
+        if not sample.scores:
+            return {score_field: None}
+
         score_value = next(iter(sample.scores.values())).value
 
         # Apply custom mapping if provided
