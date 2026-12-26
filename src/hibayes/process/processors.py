@@ -826,6 +826,73 @@ def groupby(
     return process
 
 
+_SCOUT_COMBINE_METHODS = ("any", "all", "mean", "max", "count")
+
+
+def _combine_scout_results(
+    scout_df: pd.DataFrame,
+    key: str,
+    columns: list[str],
+    combine: str,
+    scanner_name: str,
+) -> pd.DataFrame:
+    """Reduce Scout results to one row per value of ``key``.
+
+    ``value`` is combined with the ``combine`` method, ignoring missing values.
+    Any other column is kept where all of a key's results agree, and is missing
+    where they differ. Results with a missing key belong to no sample and are
+    dropped.
+    """
+    rows = scout_df.dropna(subset=[key]).reset_index(drop=True)
+    keys = rows[key]
+
+    if combine == "count":
+        value = rows["value"].groupby(keys, sort=False).count()
+    else:
+        needs_boolean = combine in ("any", "all")
+
+        def to_number(value: Any, value_type: Any) -> float:
+            # Scout stores a scan whose results have different types (e.g. some
+            # are missing) as text, so "false" has to be read by its type.
+            if isinstance(value, str):
+                if value_type == "boolean":
+                    value = value.lower() == "true"
+                elif value_type == "number":
+                    value = float(value)
+            elif pd.api.types.is_scalar(value) and pd.isna(value):
+                return np.nan
+            allowed = (bool, np.bool_)
+            if not needs_boolean:
+                allowed += (int, float, np.integer, np.floating)
+            if not isinstance(value, allowed):
+                expected = "true/false" if needs_boolean else "numeric or true/false"
+                raise ValueError(
+                    f"merge_scout_results: combine='{combine}' needs {expected} "
+                    f"values, but scanner '{scanner_name}' returned {value!r}."
+                )
+            return float(value)
+
+        value_types = rows.get("value_type", pd.Series(None, index=rows.index))
+        numbers = pd.Series(
+            [to_number(v, t) for v, t in zip(rows["value"], value_types)],
+            index=rows.index,
+            dtype=float,
+        ).groupby(keys, sort=False)
+        if needs_boolean:
+            value = numbers.max() if combine == "any" else numbers.min()
+            value = value.map({1.0: True, 0.0: False})
+        else:
+            value = numbers.mean() if combine == "mean" else numbers.max()
+
+    combined = {"value": value}
+    for column in columns:
+        if column in rows.columns and column not in ("value", key):
+            groups = rows[column].groupby(keys, sort=False)
+            combined[column] = groups.first().where(groups.nunique(dropna=False) == 1)
+
+    return pd.DataFrame(combined).rename_axis(key).reset_index()
+
+
 @process
 def merge_scout_results(
     scout_scan_path: str,
@@ -834,6 +901,7 @@ def merge_scout_results(
     join_on_right: str = "transcript_id",
     columns_to_keep: list[str] | None = None,
     prefix: str | None = None,
+    combine: str | None = None,
 ) -> DataProcessor:
     """
     Merge Scout scan results into the processed data.
@@ -848,6 +916,13 @@ def merge_scout_results(
                      If not found as a column, will auto-extract from transcript_metadata
     - columns_to_keep: Scout columns to merge (default: ['value', 'explanation', 'scan_model_usage'])
     - prefix: Prefix for ALL merged columns from Scout (default: scanner_name)
+    - combine: How to combine several Scout results for the same sample into one
+               (default: None, which does not combine them). Sets 'value' to:
+               - 'any' / 'all': whether any / every result is true
+               - 'mean' / 'max': the mean / largest value (true counts as 1)
+               - 'count': the number of results
+               Results without a value are ignored. Other columns, such as
+               'explanation', are kept only where a sample's results all agree.
 
     Example:
     - merge_scout_results:
@@ -864,6 +939,18 @@ def merge_scout_results(
             "inspect-scout is required for merge_scout_results. "
             "Install it with: pip install inspect-scout"
         ) from None
+
+    if combine is not None:
+        if combine not in _SCOUT_COMBINE_METHODS:
+            raise ValueError(
+                f"merge_scout_results: unknown combine method {combine!r}. "
+                f"Choose from: {list(_SCOUT_COMBINE_METHODS)}"
+            )
+        if columns_to_keep and "value" not in columns_to_keep:
+            raise ValueError(
+                "merge_scout_results: combine works on the 'value' column, so "
+                "'value' must be in columns_to_keep."
+            )
 
     def process(
         state: AnalysisState, display: ModellingDisplay | None = None
@@ -910,6 +997,17 @@ def merge_scout_results(
             if display:
                 display.logger.info(
                     f"Extracted '{join_on_right}' from metadata: {scout_df[join_on_right].head(3).tolist()}"
+                )
+
+        if combine is not None:
+            n_results = len(scout_df)
+            scout_df = _combine_scout_results(
+                scout_df, join_on_right, cols_to_keep, combine, scanner_name
+            )
+            if display:
+                display.logger.info(
+                    f"Combined {n_results} '{scanner_name}' results into "
+                    f"{len(scout_df)} with '{combine}'"
                 )
 
         # Filter to requested columns
