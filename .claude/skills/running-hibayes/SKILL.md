@@ -205,7 +205,7 @@ Registered names, verified against source. Configure any of them with kwargs usi
 | `groupby` | aggregate row-per-sample scores into `n_correct`/`n_total` for binomial models | `groupby_columns` |
 | `extract_observed_feature` | one column → `features["obs"]` | `feature_name`, `test` |
 | `extract_features` | categorical → `{f}_index`+`num_{f}`+coords/dims; continuous → arrays | `categorical_features`, `continuous_features`, `interactions` (**bool** here), `effect_coding_for_main_effects`, `standardise`, `test`, `reference_categories`, `category_order` |
-| `merge_scout_results` | join Inspect Scout scan verdicts onto the data | `scout_scan_path`, `scanner_name`, `join_on_left/right`, `prefix` |
+| `merge_scout_results` | join Inspect Scout scan verdicts onto the data | `scout_scan_path`, `scanner_name`, `join_on_left/right`, `prefix`, `combine` (`any`/`all`/`mean`/`max`/`count`: reduce several results per sample to one) |
 
 **Models** (`model.models[].name`) — statistical guidance on choosing between these lives in `hibayes-statistical-workflow`. `two_level_group_binomial` is the *config default*, which is not the same as the right choice: a flat `linear_group_binomial` is often the better fit for "compare these few named models/graders", where the levels are the objects of interest rather than a sample from a population.
 
