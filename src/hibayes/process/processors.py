@@ -840,6 +840,10 @@ def merge_scout_results(
 
     Requires: inspect-scout (install with: pip install inspect-scout)
 
+    Each sample may match at most one Scout result. If the scan has several
+    results for a sample (e.g. a scanner that runs on every message), the
+    processor raises an error, because merging would repeat the sample.
+
     Parameters:
     - scout_scan_path: Path to Scout scan directory
     - scanner_name: Name of the scanner
@@ -918,6 +922,24 @@ def merge_scout_results(
             if display:
                 display.logger.warning("No valid columns to merge")
             return state
+
+        # The merge repeats a sample for every Scout result that has its key. It
+        # also matches None with NaN, which isin does not, hence the isna check.
+        scout_keys = scout_df[join_on_right]
+        data_keys = state.processed_data[join_on_left]
+        in_data = scout_keys.isin(data_keys) | (
+            scout_keys.isna() & data_keys.isna().any()
+        )
+        repeated = scout_keys[in_data & scout_keys.duplicated()].unique().tolist()
+        if repeated:
+            raise ValueError(
+                f"merge_scout_results: scanner '{scanner_name}' has more than one "
+                f"result for {len(repeated)} value(s) of '{join_on_right}' that "
+                f"match the processed data (e.g. {repeated[0]!r}). Merging would "
+                "repeat those samples and count them more than once. Use a scanner "
+                "that gives one result per sample, join on a column that is unique "
+                "in the scan, or combine the results in a custom processor."
+            )
 
         # Select columns (including join column)
         scout_df = scout_df[[join_on_right] + cols_to_keep].copy()
