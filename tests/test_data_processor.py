@@ -1161,6 +1161,21 @@ class TestGroupby:
         call_args = mock_display.logger.info.call_args[0][0]
         assert "Grouping data by: ['model', 'task']" in call_args
 
+    def test_groupby_omits_groups_without_scored_attempts(self, caplog):
+        data = pd.DataFrame(
+            {
+                "model": ["a", "a", "a", "b"],
+                "task": ["x", "x", "y", "x"],
+                "score": [0, None, None, None],
+            }
+        )
+        state = groupby(groupby_columns=["model", "task"])(AnalysisState(data=data))
+
+        assert state.processed_data.to_dict("records") == [
+            {"model": "a", "task": "x", "n_correct": 0, "n_total": 1}
+        ]
+        assert "2 groups with no scored attempts" in caplog.text
+
     def test_groupby_single_column(self, sample_binomial_data: pd.DataFrame):
         """Test groupby with single column."""
         data = sample_binomial_data

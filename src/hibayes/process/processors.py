@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from itertools import combinations
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -762,7 +763,7 @@ def groupby(
 ) -> DataProcessor:
     """
     Group the data by specified columns and aggregate scores for binomial models.
-    adds n_correct and n_total columns to the dataset.
+    Add n_correct and n_total, omitting groups with no scored attempts.
 
     Args:
         groupby_columns: A list of columns to group by.
@@ -809,6 +810,13 @@ def groupby(
             )
             .reset_index()
         )
+
+        empty = grouped["n_total"] == 0
+        if empty.any():
+            logging.getLogger(__name__).warning(
+                f"groupby: omitting {empty.sum()} groups with no scored attempts."
+            )
+            grouped = grouped.loc[~empty].reset_index(drop=True)
 
         n_correct = grouped["n_correct"]
         if n_correct.dtype.kind == "f" and (n_correct.dropna() % 1 != 0).any():

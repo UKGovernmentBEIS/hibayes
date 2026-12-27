@@ -110,6 +110,7 @@ def test_unscored_epochs_keep_their_metadata(tmp_path, caplog):
         ],
     ).sort_values("epoch")
     assert "missing extractor output" not in caplog.text
+    assert "2 of 3 samples have no score" in caplog.text
     assert rows["epoch"].tolist() == [1, 2, 3]
     assert rows["task"].tolist() == ["q1"] * 3
     assert rows["model"].tolist() == ["m"] * 3
