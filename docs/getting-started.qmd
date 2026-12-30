@@ -157,7 +157,7 @@ data_loader:
 
 data_process: # <3>
   processors:
-    - drop_rows_with_missing_features
+    - drop_rows_with_missing_features: {feature_names: [model, task, score]}
     - extract_observed_feature: {feature_name: score}
     - extract_features: {categorical_features: [model]}
 

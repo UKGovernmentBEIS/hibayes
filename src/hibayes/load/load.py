@@ -74,6 +74,7 @@ def _apply_extractors(
     results = []
     log_paths = df["log"].unique()
     samples_processed = 0
+    unscored = 0
     # rows left with missing extractor output: unreadable log, sample not found
     # in its log, or an extractor that raised
     incomplete_rows = 0
@@ -105,6 +106,8 @@ def _apply_extractors(
                 if display:
                     display.update_task("Applying extractors", advance=1)
                 continue
+            if not getattr(sample, "scores", None):
+                unscored += 1
             extracted = {}
             row_failed = False
             for extractor in extractors:
@@ -141,6 +144,8 @@ def _apply_extractors(
             df = df.drop(columns=overlap)
         df = df.join(ext_df)
 
+    if unscored:
+        logger.warning(f"{unscored} of {samples_processed} samples have no score.")
     if incomplete_rows:
         # these rows are kept, with the columns the extractors would have
         # filled (including ones that replace a base column) left missing
