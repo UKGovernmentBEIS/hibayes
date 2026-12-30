@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.0.5](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.4...v1.0.5) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **load:** For partly scored logs, set `drop_rows_with_missing_features: {feature_names: [model, task, score]}` before `extract_observed_feature` on `score`. Include any other required features in that list. Groups without scored attempts are now omitted.
+
+### Features
+
+* **process:** combine several Scout results per sample in merge_scout_results ([#139](https://github.com/UKGovernmentBEIS/hibayes/issues/139)) ([6c61ac6](https://github.com/UKGovernmentBEIS/hibayes/commit/6c61ac62262bc679086279c45cd073579d983148))
+
+
+### Bug Fixes
+
+* **communicate:** exclude group_beta_binomial concentration from inverse-link transform ([#142](https://github.com/UKGovernmentBEIS/hibayes/issues/142)) ([dcff926](https://github.com/UKGovernmentBEIS/hibayes/commit/dcff9262f1ce4b062c93e33225890fe7808b9595))
+* **load:** keep sample metadata when Inspect scores are missing ([#138](https://github.com/UKGovernmentBEIS/hibayes/issues/138)) ([dc92dd0](https://github.com/UKGovernmentBEIS/hibayes/commit/dc92dd0098e4d6890b29355753035e246887ad80))
+* **model:** fix crash and wrong effect labels in three-level binomial models ([#133](https://github.com/UKGovernmentBEIS/hibayes/issues/133)) ([26b09d8](https://github.com/UKGovernmentBEIS/hibayes/commit/26b09d82b8d92333f3003019faf8f93e0f0cd064))
+* **process:** reject Scout results that would repeat samples in merge_scout_results ([#137](https://github.com/UKGovernmentBEIS/hibayes/issues/137)) ([cda1b69](https://github.com/UKGovernmentBEIS/hibayes/commit/cda1b69b38dd0f27f3506ea0985a0ee04f09be74))
+
 ## [1.0.4](https://github.com/UKGovernmentBEIS/hibayes/compare/v1.0.3...v1.0.4) (2026-12-13)
 
 
