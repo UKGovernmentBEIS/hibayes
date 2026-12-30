@@ -188,7 +188,7 @@ Registered names, verified against source. Configure any of them with kwargs usi
 
 | Name | Extracts |
 |---|---|
-| `base_extractor` | score (C/I → 1/0), target, model, model_raw, dataset, task (sample id), epoch, num_messages, log_path |
+| `base_extractor` | score (C/yes/true → 1, I/N/no/false → 0), target, model, model_raw, dataset, task (sample id), epoch, num_messages, log_path |
 | `token_extractor` | total/input/output/cache-read/cache-write token counts |
 | `message_count_extractor` | per-role message counts (`include_system/user/assistant` flags) |
 | `tools_extractor` | tools used, from the eval plan |
