@@ -73,32 +73,6 @@ Supports effect coding, custom reference categories, custom category ordering, a
 
 **`set_dims`** - Name the dimensions of model variables that `extract_features` doesn't know about, such as a custom model's `numpyro.deterministic` sites (`set_dims: {dims: {accuracy: [model]}}`), so plots and tables are labelled. Run it after `extract_features`.
 
-### Design checks
-
-**`audit_design_connectedness`** - Check, before fitting, whether the data can separate the factors you want to compare. For each pair of crossed factors (default `[[model, task]]`), the combinations that were actually run form a graph. If it splits into separate groups, for example two models that never shared a task with the others, then with separate additive effects for both factors the design cannot separate differences between those groups from differences in the other factor. Estimates across groups then depend on modelling assumptions, including the pooling structure and priors.
-
-The processor adds a `design_connectedness` table with one row per pair and, for each disconnected pair, a table listing which group each level is in. It does not change the data. By default it warns and carries on; set `on_disconnected: raise` to stop the analysis instead. The tables are added to the analysis state before the error, but a CLI run that stops there does not save them.
-
-Run it after any processor that drops or aggregates rows, and give it the same `test` column as `extract_features`, so it checks the rows the model will be fitted to. Without `test`, it checks every row, including held-out ones, which can connect groups that the training data leaves apart. Each pair uses the rows where both columns are present (the table reports how many were left out); coverage is the share of distinct observed cells in the grid of the levels that remain, and unused categories are omitted.
-
-```yaml
-data_process:
-  processors:
-    - audit_design_connectedness:
-        pairs: [[model, task], [model, scaffold]]
-        on_disconnected: raise
-    - extract_observed_feature
-    - extract_features:
-        categorical_features: [model, task, scaffold]
-```
-
-::: {.callout-note}
-## The check looks at two factors at a time
-Every pair can be connected while a model with three or more additive factors still cannot tell them apart. Suppose three models each run three tasks, and the scaffold used is set by the model and task together (scaffold number = model number + task number). Each pair of factors is connected, yet a scaffold effect that rises steadily across scaffolds predicts exactly the same scores as model and task effects that rise in step, so the linear scaffold trend is not separable from model and task. Other scaffold contrasts need not share that problem.
-
-For an additive model, identifying all main-effect contrasts requires every pair to be connected. With three or more factors, that condition alone does not suffice. Check the rank of the jointly coded design matrix, or check whether the particular contrast of interest is identified by that matrix. Prior sensitivity analysis is a separate, useful robustness check, but a posterior that moves away from its prior does not show that a contrast is identified.
-:::
-
 ## Configuring processors
 
 Processors are configured in your `hibayes.yaml` under the `data_process` section:
@@ -186,4 +160,3 @@ These enable meaningful posterior summaries with named indices rather than integ
 | `drop_rows_with_missing_features` | Remove rows with missing values | `feature_names` (list of columns to check) |
 | `combine_columns` | Join columns into one string column (e.g. a unique item id) | `new_column`, `columns`, `separator='::'` |
 | `set_dims` | Name the dims of model variables for labelled plots and tables | `dims` (dict of variable → list of coords) |
-| `audit_design_connectedness` | Check before fitting that each pair of crossed factors is connected (pairwise only) | `pairs` (list of column pairs), `on_disconnected` (`warn` or `raise`), `test` (optional split column) |

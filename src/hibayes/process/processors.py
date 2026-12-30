@@ -8,10 +8,8 @@ import numpy as np
 import pandas as pd
 from jax import numpy as jnp
 import json
-import warnings
 
 from ._process import DataProcessor, process
-from .design import audit_pair
 from .utils import check_feature_values, get_category_order, infer_jax_dtype
 
 if TYPE_CHECKING:
@@ -1087,118 +1085,6 @@ def merge_scout_results(
             )
 
         state.processed_data = merged
-        return state
-
-    return process
-
-
-@process
-def audit_design_connectedness(
-    pairs: Optional[List[List[str]]] = None,
-    on_disconnected: str = "warn",
-    test: Optional[str] = None,
-) -> DataProcessor:
-    """
-    Check, before fitting, that each pair of crossed factors forms one connected design.
-
-    For every ``[row_factor, col_factor]`` pair (default ``[["model", "task"]]``)
-    the observed combinations form a bipartite graph. If that graph splits into
-    several connected components, then with separate additive effects for both
-    factors the design cannot separate differences between components from
-    differences in the other factor. Estimates across components then depend on
-    modelling assumptions, including the pooling structure and priors.
-
-    The check is pairwise. For an additive model, identifying all main-effect
-    contrasts requires every pair to be connected; with three or more factors
-    that alone does not suffice (see the docs).
-
-    Run it after any processor that drops or aggregates rows, with the same
-    ``test`` column as the extractors, so it sees the rows the model will be
-    fitted to. Each pair uses the rows where both columns are present; levels
-    that appear only in left-out rows are omitted.
-
-    The processor does not change the data or features. It adds a table
-    ``design_connectedness`` with one row per pair and, for each disconnected
-    pair, a table ``design_components_<row>_x_<col>`` listing which component
-    each level is in. With ``on_disconnected: raise`` the tables are added to
-    the in-memory state before the error; a CLI run that stops there does not
-    save them.
-
-    Args:
-        pairs: Column pairs to check. Defaults to ``[["model", "task"]]``.
-        on_disconnected: ``"warn"`` to warn and continue, or ``"raise"`` to stop
-            the analysis.
-        test: Optional boolean column marking held-out rows, as in
-            ``extract_features``. Only the training rows are checked.
-    """
-    if pairs is None:
-        pairs = [["model", "task"]]
-    if on_disconnected not in ("warn", "raise"):
-        raise ValueError("on_disconnected must be 'warn' or 'raise'")
-    if not isinstance(pairs, (list, tuple)) or len(pairs) == 0:
-        raise ValueError("pairs must be a non-empty list of [row, column] pairs")
-    for pair in pairs:
-        if (
-            not isinstance(pair, (list, tuple))
-            or len(pair) != 2
-            or not all(isinstance(c, str) for c in pair)
-        ):
-            raise ValueError(f"Each pair must name two columns, got {pair!r}")
-        if pair[0] == pair[1]:
-            raise ValueError(f"Each pair must name two different columns, got {pair!r}")
-    pairs = [list(p) for p in pairs]
-
-    def process(
-        state: AnalysisState, display: ModellingDisplay | None = None
-    ) -> AnalysisState:
-        data = state.processed_data
-        if data is None or len(data) == 0:
-            raise ValueError("audit_design_connectedness: no rows to check")
-        if test is not None:
-            data = data.loc[
-                ~_test_mask(data, test, "audit_design_connectedness").to_numpy()
-            ]
-            if len(data) == 0:
-                raise ValueError(
-                    "audit_design_connectedness: no training rows to check"
-                )
-
-        # Check every pair before attaching anything, so a bad pair leaves no partial tables.
-        reports = [
-            audit_pair(data, row_factor, col_factor) for row_factor, col_factor in pairs
-        ]
-
-        verdicts = []
-        for report in reports:
-            verdicts.append(
-                {
-                    "pair": f"{report.row_factor} x {report.col_factor}",
-                    "levels": f"{report.n_rows} x {report.n_cols}",
-                    "observed_cells": report.n_cells_observed,
-                    "grid_coverage": round(report.coverage, 4),
-                    "components": report.n_components,
-                    "connected": report.is_connected,
-                    "rows_left_out": report.n_excluded_rows,
-                }
-            )
-            if display:
-                display.logger.info(report.message())
-            if not report.is_connected:
-                state.add_table(
-                    report.to_frame(),
-                    f"design_components_{report.row_factor}_x_{report.col_factor}",
-                )
-        state.add_table(pd.DataFrame(verdicts), "design_connectedness")
-
-        problems = [r.message() for r in reports if not r.is_connected]
-        if problems and on_disconnected == "raise":
-            raise ValueError("Design is disconnected:\n  " + "\n  ".join(problems))
-        if problems:
-            text = "Design is disconnected:\n  " + "\n  ".join(problems)
-            if display:
-                display.logger.warning(text)
-            else:
-                warnings.warn(text, UserWarning, stacklevel=2)
         return state
 
     return process
