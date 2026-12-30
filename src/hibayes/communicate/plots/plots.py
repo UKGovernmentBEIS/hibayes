@@ -17,6 +17,9 @@ _PROBABILITY_SCALE_VARS = frozenset(
     {"accuracy", "accuracy_difference", "mean_accuracy_difference"}
 )
 
+# Positive dispersion parameters on built-in models (e.g. group_beta_binomial).
+_DISPERSION_SCALE_VARS = frozenset({"concentration"})
+
 
 def _on_linear_predictor_scale(name: str) -> bool:
     """Whether the inverse link can sensibly be applied to variable ``name``.
@@ -32,10 +35,11 @@ def _on_linear_predictor_scale(name: str) -> bool:
       ``_z`` (``z_group``, ``item_z``);
     - ordinal cutpoints: any name part starting ``cutpoint`` (``cutpoints``,
       ``first_cutpoint``, ``cutpoint_diffs``);
+    - dispersion parameters: ``concentration`` (from ``group_beta_binomial``);
     - quantities already on the probability scale: ``accuracy``,
       ``accuracy_difference``, ``mean_accuracy_difference``.
     """
-    if name in _PROBABILITY_SCALE_VARS:
+    if name in _PROBABILITY_SCALE_VARS or name in _DISPERSION_SCALE_VARS:
         return False
     parts = name.split("_")
     if "sigma" in parts or parts[0] == "z" or parts[-1] == "z":
@@ -80,8 +84,8 @@ def _plot_data(model_analysis, transform: bool, var_names, display, plot_name: s
         display.logger.warning(
             f"{plot_name}: transform=True was not applied to {skipped} in model "
             f"{model_analysis.model_name}: these are not on the linear-predictor "
-            "scale (standard deviations, standardised latents, cutpoints or "
-            "probabilities), so they are plotted untransformed."
+            "scale (standard deviations, standardised latents, cutpoints, "
+            "dispersion parameters or probabilities), so they are plotted untransformed."
         )
     return data
 

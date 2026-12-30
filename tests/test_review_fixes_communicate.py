@@ -212,6 +212,8 @@ class TestTransformOnlyLinearPredictorScale:
             "difference",
             "model_effects",
             "size_coef",
+            "concentration_coef",
+            "concentration_effects",
         ],
     )
     def test_linear_predictor_names(self, name):
@@ -229,6 +231,7 @@ class TestTransformOnlyLinearPredictorScale:
             "cutpoints",
             "first_cutpoint",
             "cutpoint_diffs",
+            "concentration",
             "accuracy",
             "accuracy_difference",
             "mean_accuracy_difference",
@@ -272,6 +275,22 @@ class TestTransformOnlyLinearPredictorScale:
         warnings = [c.args[0] for c in display.logger.warning.call_args_list]
         assert any(
             "transform=True was not applied to ['accuracy']" in w for w in warnings
+        )
+
+    def test_forest_plot_leaves_concentration_alone(self):
+        """group_beta_binomial's Gamma concentration must not be passed through sigmoid."""
+        concentration = np.random.default_rng(0).gamma(2.0, 5.0, size=(2, 500)) + 2.0
+        state = _state([_model("m", {"concentration": concentration})])
+        display = MagicMock()
+
+        state, _ = forest_plot(vars=["concentration"], transform=True)(state, display)
+
+        fig = next(iter(state.communicate.values()))
+        _, high = fig.axes[0].get_xlim()
+        assert high > 2.0
+        warnings = [c.args[0] for c in display.logger.warning.call_args_list]
+        assert any(
+            "transform=True was not applied to ['concentration']" in w for w in warnings
         )
 
     def test_forest_plot_still_transforms_linear_predictors(self):
