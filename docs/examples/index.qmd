@@ -7,5 +7,6 @@ Here we document example use cases of HiBayes. More examples incoming! We welcom
 
 ### Examples
 - [Comparing two models: from two accuracies to a paired comparison](comparing-two-models.qmd) (start here)
+- [Checking overlap: can the data tell these models apart?](checking-overlap.qmd)
 - [Binomial model fitted to hierarchal data](hibayes-usecases.qmd)
 - [An investigation into LLM-as-a-judge biases with ordinal data](llm-as-a-judge.qmd)

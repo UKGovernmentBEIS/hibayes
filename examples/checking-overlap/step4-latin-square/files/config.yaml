@@ -1,0 +1,35 @@
+# Step 4: the same overlap table as step 3, but a design that separates the models.
+data_loader:
+  paths:
+    extracted_data: [../data/latin-square.csv]   # one row per run
+
+data_process:
+  path: ../custom_processors.py
+  processors:
+    - model_overlap: {across: [task]}
+    - model_overlap: {across: [task, scaffold]}
+    - groupby: {groupby_columns: [model, task, scaffold]}
+    - extract_features:
+        categorical_features: [model, task, scaffold]
+        continuous_features: [n_total]
+    - extract_observed_feature: {feature_name: n_correct}
+
+model:
+  models:
+    - name: linear_group_binomial
+      config: {tag: default_priors, main_effects: [model, task, scaffold], fit: {seed: 0}}
+    # The same model with main-effect priors four times as wide.
+    - name: linear_group_binomial
+      config:
+        tag: wide_priors
+        main_effects: [model, task, scaffold]
+        prior_main_effects_scale: 2.0
+        fit: {seed: 0}
+
+check:
+  checkers: [r_hat, divergences, ess_bulk, ess_tail, bfmi]
+
+communicate:
+  path: ../custom_communicators.py
+  communicators:
+    - model_gaps: {truth: 0}

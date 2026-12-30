@@ -1,0 +1,187 @@
+---
+title: "Checking Overlap Before Comparing Models"
+description: "Can the data tell these models apart, or are the priors deciding? Four small simulated designs where every diagnostic passes"
+---
+
+## Overview
+
+Comparing two models is easy when both ran the same tasks in the same setup. In practice, runs get collected at different times, on different task sets, with different scaffolds. When two groups of models share no tasks, you can add any constant to one group's model effects and take it off its task effects without changing a single prediction. The data can't choose between those versions, so the priors do, and nothing in the sampler's diagnostics has to look wrong.
+
+This example shows how to look for that before fitting and how to recognise it afterwards. It is located in `examples/checking-overlap/`. The data are simulated, and **every model is equally good**, so any gap between models is an error.
+
+| Step | Design | What it shows |
+|---|---|---|
+| 1. `step1-split-tasks` | Two pairs of models that never ran the same task | Every diagnostic passes, and the comparison is confidently wrong |
+| 2. `step2-one-link` | The same runs plus one that links the two halves | One shared run is hardly better than none |
+| 3. `step3-three-factors` | Every pair of models shares every task, but no (task, scaffold) | Factors need checking jointly, not one at a time |
+| 4. `step4-latin-square` | The same overlap table as step 3 | No shared settings doesn't always mean the comparison is lost |
+
+Each step fits the built-in `linear_group_binomial` twice, once with its default priors and once with main-effect priors four times as wide. All intervals below are 90% credible intervals on the log-odds scale.
+
+## Running it
+
+From any step directory:
+
+```bash
+uv run hibayes-full --config files/config.yaml --out .output
+```
+
+Each step takes under a minute on a laptop CPU. The tables and the plot are in `.output/communicate/`. `simulate.py` regenerates the data.
+
+## Step 1: a healthy fit with the wrong answer
+
+Models a and b ran ten tasks, 20 times each. Models c and d ran ten *other* tasks, which happen to be about one log-odds harder.
+
+```yaml
+data_process:
+  path: ../custom_processors.py
+  processors:
+    - model_overlap: {across: [task]}                  # <1>
+    - groupby: {groupby_columns: [model, task]}
+    - extract_features:
+        categorical_features: [model, task]
+        continuous_features: [n_total]
+    - extract_observed_feature: {feature_name: n_correct}
+
+model:
+  models:
+    - name: linear_group_binomial
+      config: {tag: default_priors, main_effects: [model, task], fit: {seed: 0}}
+    - name: linear_group_binomial                      # <2>
+      config:
+        tag: wide_priors
+        main_effects: [model, task]
+        prior_main_effects_scale: 2.0
+        fit: {seed: 0}
+```
+1. A custom processor, shown below. It only adds tables, and it runs before `groupby`, while there is still one row per run.
+2. The same model with `prior_main_effects_scale` raised from 0.5 to 2.
+
+With the default priors, R-hat, effective sample size, divergences and BFMI all pass. Nor is there an obvious ridge: no model effect has a correlation above 0.3 with any task effect, and the model effects have a posterior standard deviation of 0.16 against a prior of 0.5. Yet the fit says model-c is worse than model-a by **1.09 (0.63 to 1.56)**, with a posterior probability above 0.999 that it is worse. The true gap is zero.
+
+The model has seen low scores from c and d on tasks nobody else tried. "Worse models" and "harder tasks" explain them equally well. The priors settle it: they treat all 20 tasks as draws from one distribution, so ten tasks that are all hard look unlikely, and most of the difference goes to the models. More tasks per group would make the interval narrower, not more correct.
+
+### Count what the models share
+
+The processor counts, for each pair of models, the settings both of them ran:
+
+```python
+@process
+def model_overlap(across: list[str]) -> DataProcessor:
+    def processor(state, display=None):
+        scored = state.processed_data.dropna(subset=["score"])      # <1>
+        counts = pd.crosstab([scored[c] for c in across], scored["model"])
+        ran = (counts > 0).astype(int)
+        name = "_".join(["model_overlap", *across])
+        state.add_table((ran.T @ ran).rename_axis(columns=None).reset_index(), name)
+        state.add_table(
+            counts.rename_axis(columns=None).reset_index(), f"{name}_counts"
+        )
+        return state
+
+    return processor
+```
+1. A run without a score tells the model nothing, so it doesn't count as overlap.
+
+`model_overlap_task.csv` shows the problem before anything is fitted. The diagonal is the number of tasks each model ran:
+
+| | model-a | model-b | model-c | model-d |
+|---|---|---|---|---|
+| **model-a** | 10 | 10 | 0 | 0 |
+| **model-b** | 10 | 10 | 0 | 0 |
+| **model-c** | 0 | 0 | 10 | 10 |
+| **model-d** | 0 | 0 | 10 | 10 |
+
+A zero for one pair isn't always a problem. If a and c share nothing but both share plenty with b, the comparison can go through b. The trouble here is that no chain of shared tasks joins the two blocks.
+
+### Widen the priors and see what moves
+
+After fitting, the most direct check is to change the priors and see which comparisons depend on them:
+
+![Gap between each pair of models under the default priors (blue) and priors four times as wide (orange). The true gap is zero throughout. The two comparisons within a block barely change. The four across blocks stretch to about three times the width.](../figs/checking-overlap/step1_model_gaps.png)
+
+| Comparison | Shared tasks | Default priors | Wide priors |
+|---|---|---|---|
+| model-b minus model-a | 10 | −0.02 (−0.34 to 0.31) | −0.02 (−0.38 to 0.32) |
+| model-d minus model-c | 10 | 0.15 (−0.19 to 0.50) | 0.17 (−0.19 to 0.53) |
+| model-c minus model-a | 0 | −1.09 (−1.56 to −0.63) | −1.21 (−2.66 to 0.30) |
+
+The comparisons the data can settle stay put. The ones they can't settle follow the prior. Wider priors don't repair the comparison: its centre is still wrong. They show that the narrow interval came from the prior. The repair is to run some of the same tasks with both groups.
+
+## Step 2: one shared run
+
+Now add a single run: model-a tries one of the other group's tasks, once, and succeeds. The two blocks are linked, so a check that only asks whether they are connected would pass. The overlap table has a 1 where model-a meets c and d. Read it next to `model_overlap_task_counts.csv`, which shows how thin that 1 is:
+
+| task | model-a | model-b | model-c | model-d |
+|---|---|---|---|---|
+| task-09 | 20 | 20 | 0 | 0 |
+| **task-10** | **1** | 0 | 20 | 20 |
+| task-11 | 0 | 0 | 20 | 20 |
+
+With the default priors the answer is as wrong as before: model-c minus model-a is −1.11 (−1.58 to −0.65). With wide priors it becomes −1.45 (−2.81 to −0.11), so one lucky run has pulled the centre a quarter of a log-odds further from the truth.
+
+![The same plot with the one linking run added. The comparisons across blocks still depend on the prior.](../figs/checking-overlap/step2_model_gaps.png)
+
+## Step 3: check the factors jointly
+
+Three models each run all three tasks, 100 times per task. The scaffold also varies, and its number is the model number plus the task number:
+
+| | task-0 | task-1 | task-2 |
+|---|---|---|---|
+| **model-a** | scaffold-0 | scaffold-1 | scaffold-2 |
+| **model-b** | scaffold-1 | scaffold-2 | scaffold-3 |
+| **model-c** | scaffold-2 | scaffold-3 | scaffold-4 |
+
+In the simulation only the scaffold matters: each step up adds 0.5 log-odds. Ask about tasks alone and the design looks perfect. Ask about tasks and scaffolds together and nothing is shared:
+
+```yaml
+    - model_overlap: {across: [task]}              # every pair of models shares 3
+    - model_overlap: {across: [task, scaffold]}    # every pair of models shares 0
+```
+
+Looking at two factors at a time doesn't reveal this. Every pair of models also shares at least one scaffold. But a scaffold effect that rises steadily gives exactly the same predictions as model and task effects that rise in step, so part of the scaffold's effect is handed to the models. With default priors, model-c beats model-a by **0.75 (0.20 to 1.32)**, and again every diagnostic passes. With wide priors the gap is 0.80 (−1.20 to 2.75).
+
+![Step 3. The true gap is zero, and every comparison depends on the prior.](../figs/checking-overlap/step3_model_gaps.png)
+
+## Step 4: a zero is a prompt to look, not a verdict
+
+Make one change: let the scaffold number wrap round, so it is (model number + task number) mod 3. This is a Latin square.
+
+| | task-0 | task-1 | task-2 |
+|---|---|---|---|
+| **model-a** | scaffold-0 | scaffold-1 | scaffold-2 |
+| **model-b** | scaffold-1 | scaffold-2 | scaffold-0 |
+| **model-c** | scaffold-2 | scaffold-0 | scaffold-1 |
+
+Both overlap tables are identical to step 3's: three shared tasks, no shared (task, scaffold). But each model now meets every task and every scaffold once, so those effects balance out. Model-c minus model-a is −0.02 (−0.30 to 0.25), and widening the priors leaves it at −0.02 (−0.30 to 0.25).
+
+![Step 4. Same overlap table as step 3, but the comparisons don't depend on the prior.](../figs/checking-overlap/step4_model_gaps.png)
+
+What separates the two designs is the design matrix. If adding a comparison as an extra row raises the rank, no combination of the settings you ran determines that comparison:
+
+```python
+import numpy as np
+import pandas as pd
+
+runs = pd.read_csv("data/three-factors.csv")
+settings = runs[["model", "task", "scaffold"]].drop_duplicates()
+X = pd.get_dummies(settings, drop_first=True, dtype=float)
+X.insert(0, "intercept", 1.0)
+
+gap = (X.columns == "model_model-c").astype(float)  # model-c minus model-a
+rank = np.linalg.matrix_rank
+rank(np.vstack([X, gap])) == rank(X)  # False here, True for latin-square.csv
+```
+
+This has limits too. It says nothing about how *much* data stands behind a comparison, so step 2 would pass it. And it assumes the effects add up. In the Latin square, a scaffold that helps one model more than another would be mixed into the model comparison, and nine settings with seven free effects leave little room to notice.
+
+## What to do with your own data
+
+1. **Before fitting**, run `model_overlap` on scored rows, first for each factor and then for all the factors in your model together. Read the counts as well as the overlap.
+2. **If a joint table has zeros**, check whether other models link the pair, and whether the design matrix determines the comparison.
+3. **After fitting**, refit with wider priors and see which comparisons move. Don't rely on the sampler's diagnostics or on spotting a strong correlation: step 1 has neither.
+4. **Report which comparisons are affected.** Comparisons within a group that shares its settings can still be sound. For the others, run some shared settings, or say plainly that the answer rests on the priors.
+
+## References
+
+- [midas-eval](https://github.com/kupitzc/midas-eval) by Colin Kupitz, where this example started. Its `audit_design_connectedness` finds the separate blocks automatically, which helps when there are too many models to read the overlap table by eye.

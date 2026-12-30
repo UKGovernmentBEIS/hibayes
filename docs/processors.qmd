@@ -137,7 +137,7 @@ data_process:
         feature_name: custom_score
 ```
 
-The `@process` decorator registers your function so it can be accessed by name in the config.
+The `@process` decorator registers your function so it can be accessed by name in the config. For a worked example, see `model_overlap` in [Checking overlap before comparing models](examples/checking-overlap.qmd), which counts the settings each pair of models shares.
 
 ## Features, Coords, and Dims
 

@@ -1,0 +1,34 @@
+# Step 2: step 1's data plus one run that links the two halves.
+data_loader:
+  paths:
+    extracted_data: [../data/one-link.csv]   # one row per run
+
+data_process:
+  path: ../custom_processors.py
+  processors:
+    - model_overlap: {across: [task]}
+    - groupby: {groupby_columns: [model, task]}
+    - extract_features:
+        categorical_features: [model, task]
+        continuous_features: [n_total]
+    - extract_observed_feature: {feature_name: n_correct}
+
+model:
+  models:
+    - name: linear_group_binomial
+      config: {tag: default_priors, main_effects: [model, task], fit: {seed: 0}}
+    # The same model with main-effect priors four times as wide.
+    - name: linear_group_binomial
+      config:
+        tag: wide_priors
+        main_effects: [model, task]
+        prior_main_effects_scale: 2.0
+        fit: {seed: 0}
+
+check:
+  checkers: [r_hat, divergences, ess_bulk, ess_tail, bfmi]
+
+communicate:
+  path: ../custom_communicators.py
+  communicators:
+    - model_gaps: {truth: 0}
