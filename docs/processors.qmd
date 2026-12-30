@@ -65,7 +65,7 @@ Supports effect coding, custom reference categories, custom category ordering, a
 
 **`map_columns`** - Rename columns in the data to match expected names (e.g., rename `"accuracy"` to `"score"`).
 
-**`groupby`** - Aggregate data by specified columns for binomial models. Creates `n_correct` and `n_total` columns from individual `score` observations.
+**`groupby`** - Aggregate data by specified columns for binomial models. Creates `n_correct` and `n_total` columns from individual `score` observations. Each counted score must be 0 or 1, even if partial scores would sum to a whole number. Missing scores contribute to neither count.
 
 **`drop_rows_with_missing_features`** - Remove rows with missing values in specified columns.
 
