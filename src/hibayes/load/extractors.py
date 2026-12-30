@@ -6,6 +6,26 @@ from inspect_ai.log import EvalLog, EvalPlan, EvalSample
 
 from ._extractor import Extractor, extractor
 
+# Scores Inspect records as text. "N" is an empty completion or a refusal, which
+# Inspect's accuracy counts as a wrong answer.
+_LETTER_SCORES = {"C": 1.0, "I": 0.0, "N": 0.0}
+_WORD_SCORES = {"yes": 1.0, "true": 1.0, "no": 0.0, "false": 0.0}
+
+
+def _score_to_float(value: Any) -> float:
+    """Read a score as Inspect's `value_to_float` does.
+
+    Raises:
+        TypeError, ValueError: If the value is not a score that can be read,
+            including partial credit ("P").
+    """
+    if isinstance(value, str):
+        if value in _LETTER_SCORES:
+            return _LETTER_SCORES[value]
+        if value.lower() in _WORD_SCORES:
+            return _WORD_SCORES[value.lower()]
+    return float(value)
+
 
 @extractor
 def base_extractor() -> Extractor:
@@ -25,13 +45,7 @@ def base_extractor() -> Extractor:
 
         score = None
         if sample.scores:
-            score_value = next(iter(sample.scores.values())).value
-            if score_value == "I":
-                score = 0.0
-            elif score_value == "C":
-                score = 1.0
-            else:
-                score = float(score_value)
+            score = _score_to_float(next(iter(sample.scores.values())).value)
 
         # Record the log file path this sample came from
         log_path = eval_log.location
@@ -261,13 +275,13 @@ def score_normalizer(
         if custom_mapping and score_value in custom_mapping:
             normalized_score = custom_mapping[score_value]
         # Default mappings for common cases
-        elif score_value == "I" or score_value == "INCORRECT":
+        elif score_value == "INCORRECT":
             normalized_score = 0.0
-        elif score_value == "C" or score_value == "CORRECT":
+        elif score_value == "CORRECT":
             normalized_score = 1.0
         else:
             try:
-                normalized_score = float(score_value)
+                normalized_score = _score_to_float(score_value)
             except (ValueError, TypeError):
                 normalized_score = 0.0
 

@@ -10,9 +10,10 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 from inspect_ai.log import read_eval_log, write_eval_log
+from inspect_ai.scorer import value_to_float
 
 from hibayes.analysis_state import AnalysisState
-from hibayes.process import groupby
+from hibayes.process import drop_rows_with_missing_features, groupby
 
 from .recovery_utils import load_logs, write_log
 
@@ -117,6 +118,42 @@ def test_unscored_epochs_keep_their_metadata(tmp_path, caplog):
     for column in ["score", "normalised"]:
         assert rows[column].iloc[0] == 0.0
         assert rows[column].isna().tolist() == [False, True, True]
+
+
+def test_text_scores_count_as_in_inspects_accuracy(tmp_path):
+    recorded = ["C", "C", "C", "I", "N", "yes", "True", "no", "false", "1", "0"]
+    path = tmp_path / "text.eval"
+    write_log(
+        path, "provider/m", "arc", [(f"q{i}", 1, s) for i, s in enumerate(recorded)]
+    )
+
+    rows = load_logs(
+        [path],
+        extractors=[
+            "base_extractor",
+            {"score_normalizer": {"score_field": "normalised"}},
+            {
+                "score_normalizer": {
+                    "score_field": "answered",
+                    "custom_mapping": {"N": float("nan")},
+                }
+            },
+        ],
+    )
+    inspect_reads = value_to_float()
+    by_inspect = {f"q{i}": inspect_reads(s) for i, s in enumerate(recorded)}
+    expected = rows["task"].map(by_inspect).tolist()
+    assert rows["score"].tolist() == expected
+    assert rows["normalised"].tolist() == expected
+    assert rows["answered"].isna().sum() == 1
+
+    # the default filter drops a row whose score could not be read
+    state = AnalysisState(data=rows)
+    state = drop_rows_with_missing_features(feature_names=["model", "task", "score"])(
+        state
+    )
+    counts = groupby(groupby_columns=["model"])(state).processed_data
+    assert counts[["n_correct", "n_total"]].values.tolist() == [[6, 11]]
 
 
 def test_each_row_names_the_log_it_came_from(logs, loaded):

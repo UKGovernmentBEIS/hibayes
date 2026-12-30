@@ -28,13 +28,8 @@ def base_extractor() -> Extractor:
 
         score = None
         if sample.scores:
-            score_value = next(iter(sample.scores.values())).value
-            if score_value == "I":
-                score = 0.0
-            elif score_value == "C":
-                score = 1.0
-            else:
-                score = float(score_value)
+            # "C" is 1.0, "I" and "N" (no answer) are 0.0
+            score = _score_to_float(next(iter(sample.scores.values())).value)
 
         # Record the log file path this sample came from
         log_path = eval_log.location
@@ -94,10 +89,10 @@ data_loader:
 
 | Extractor | Description | Parameters |
 |-----------|-------------|------------|
-| `base_extractor` | Extracts core fields: score, target, model name, dataset, task ID, epoch, message count, log path. Default extractor. Unscored samples keep their metadata with a missing score. | None |
+| `base_extractor` | Extracts core fields: score, target, model name, dataset, task ID, epoch, message count, log path. Default extractor. Reads "C", "yes" and "true" as 1 and "I", "N" (no answer), "no" and "false" as 0, as Inspect's accuracy does. Unscored samples keep their metadata with a missing score. | None |
 | `token_extractor` | Extracts token usage: total, input, output, cache write, cache read tokens. | None |
 | `message_count_extractor` | Counts messages by role (system, user, assistant) in sample conversations. | `include_system=True`, `include_user=True`, `include_assistant=True` |
 | `tools_extractor` | Extracts list of tools used from evaluation plan steps. | None |
 | `cyber_extractor` | Extracts cybersecurity challenge metadata: category, split, description, source, domain capabilities. | None |
 | `metadata_field_extractor` | Generic extractor for specific nested metadata fields using dot-notation paths. | `field_path`, `default_value=None`, `rename_to=None` |
-| `score_normalizer` | Normalizes scores with custom mappings. Handles "I"/"C" to 0/1 conversion and leaves missing scores unset. | `score_field="score"`, `normalize_to_01=True`, `custom_mapping=None` |
+| `score_normalizer` | Normalizes scores with custom mappings. Reads scores as `base_extractor` does and leaves missing scores unset. To leave samples with no answer out, use `custom_mapping: {N: .nan}`. | `score_field="score"`, `normalize_to_01=True`, `custom_mapping=None` |
