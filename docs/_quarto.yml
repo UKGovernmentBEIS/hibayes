@@ -43,6 +43,7 @@ website:
         - section: "Examples"
           contents:
             - examples/comparing-two-models.qmd
+            - examples/checking-overlap.qmd
             - examples/hibayes-usecases.qmd
             - examples/llm-as-a-judge.qmd
 
