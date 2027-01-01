@@ -1,4 +1,4 @@
-"""Probability-scale estimands for the two grouped binomial models."""
+"""Probability-scale estimands for the grouped binomial models."""
 
 import numpy as np
 import pandas as pd
@@ -13,6 +13,7 @@ from .tables import _df_to_rich_table
 
 logger = init_logger()
 _SUPPORTED_MODELS = {
+    "group_beta_binomial",
     "simplified_group_binomial_exponential",
     "two_level_group_binomial",
 }
@@ -52,16 +53,22 @@ def _population_probability(mu: np.ndarray, sigma: np.ndarray) -> np.ndarray:
 def group_binomial_estimands(model_analysis: ModelAnalysisState) -> pd.DataFrame:
     """Return one row per posterior draw, with explicitly named probabilities.
 
-    Supports saved fits from simplified_group_binomial_exponential and
-    two_level_group_binomial. Evaluated groups have positive total trials;
-    repeated rows for a group are combined before computing weights. The
-    population mean assumes exchangeable groups drawn from the fitted normal
-    distribution of group log-odds. It is not the rate of one particular new
-    group and does not include that group's predictive variation.
+    Supports saved fits from simplified_group_binomial_exponential,
+    two_level_group_binomial and group_beta_binomial. Evaluated groups have
+    positive total trials; repeated rows for a group are combined before
+    computing weights. The population mean assumes exchangeable groups drawn
+    from the fitted normal distribution of group log-odds. It is not the rate
+    of one particular new group and does not include that group's predictive
+    variation.
+
+    In group_beta_binomial each row (task) has its own rate, drawn around its
+    group's rate. The estimands use the group's rate, the expected rate of a
+    task from that group, not the rates of the particular tasks evaluated.
     """
     if model_analysis.model.__name__ not in _SUPPORTED_MODELS:
         raise ValueError(
-            "Estimands require one of the two supported grouped binomial models"
+            "Estimands require one of the supported grouped binomial models: "
+            + ", ".join(sorted(_SUPPORTED_MODELS))
         )
     posterior = model_analysis.inference_data.posterior
     required = {"overall_mean", "sigma_group", "group_effects"}

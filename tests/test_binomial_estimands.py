@@ -11,6 +11,7 @@ from hibayes.communicate.communicate_config import CommunicateConfig
 from hibayes.communicate.tables.binomial import _population_probability
 from hibayes.model import ModelConfig
 from hibayes.model.models import (
+    group_beta_binomial,
     simplified_group_binomial_exponential,
     two_level_group_binomial,
 )
@@ -38,7 +39,12 @@ def fitted(builder=two_level_group_binomial, tag=None):
 
 
 @pytest.mark.parametrize(
-    "builder", [simplified_group_binomial_exponential, two_level_group_binomial]
+    "builder",
+    [
+        simplified_group_binomial_exponential,
+        two_level_group_binomial,
+        group_beta_binomial,
+    ],
 )
 def test_distinguishes_evaluated_groups_trial_weights_and_population(builder):
     result = group_binomial_estimands(fitted(builder))

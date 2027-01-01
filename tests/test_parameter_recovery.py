@@ -132,6 +132,10 @@ def beta_binomial_case(rng) -> Case:
     case.expect("sigma_group", sigma)
     case.expect("concentration", concentration)
     case.expect("group_effects", effects)
+    weights = np.bincount(idx, weights=totals)
+    case.reports.append(
+        estimands_report(estimand_truths(mu, sigma, expit(effects), weights))
+    )
     return case
 
 
@@ -392,6 +396,23 @@ def summary_table_report(case: Case):
     return report
 
 
+def estimand_truths(mu, sigma, rates, weights) -> dict[str, float]:
+    """True value of each estimand, given every group's rate and trial count."""
+    z = np.linspace(-10, 10, 200_001)
+    density = np.exp(-z * z / 2)
+    return {
+        "median_group_probability": float(expit(mu)),
+        "evaluated_group_mean_probability": float(rates.mean()),
+        "evaluated_trial_mean_probability": float(
+            (rates * weights).sum() / weights.sum()
+        ),
+        # The average rate over the whole population of groups.
+        "population_mean_probability": float(
+            (expit(mu + sigma * z) * density).sum() / density.sum()
+        ),
+    }
+
+
 def estimands_report(truths: dict[str, float]):
     """``binomial_estimands_table`` reports probabilities that match the
     simulation's."""
@@ -522,23 +543,7 @@ def counted_groups_pipeline(rng) -> Case:
 
     rates = expit(np.array(list(effects.values())))
     weights = np.array([trials[task] for task in effects], dtype=float)
-    z = np.linspace(-10, 10, 200_001)
-    density = np.exp(-z * z / 2)
-    case.reports.append(
-        estimands_report(
-            {
-                "median_group_probability": float(expit(mu)),
-                "evaluated_group_mean_probability": float(rates.mean()),
-                "evaluated_trial_mean_probability": float(
-                    (rates * weights).sum() / weights.sum()
-                ),
-                # The average rate over the whole population of tasks.
-                "population_mean_probability": float(
-                    (expit(mu + sigma * z) * density).sum() / density.sum()
-                ),
-            }
-        )
-    )
+    case.reports.append(estimands_report(estimand_truths(mu, sigma, rates, weights)))
     return case
 
 
