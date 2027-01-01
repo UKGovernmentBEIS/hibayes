@@ -164,6 +164,79 @@ class TestModelFunction:
         )
         assert result is analysis_state
 
+    def test_model_passes_test_features_to_model_checks(
+        self,
+        sample_data,
+        platform_config,
+        monkeypatch,
+    ):
+        """model() forwards analysis_state.test_features to ModelAnalysisState
+        before running both pre-fit and post-fit model_checks."""
+        import jax.numpy as jnp
+
+        from hibayes.analysis_state import ModelAnalysisState
+        from hibayes.check import checker
+        from hibayes.model import ModelConfig
+        from hibayes.ui import Display
+
+        seen: dict[str, dict] = {}
+
+        @checker(when="before")
+        def record_before():
+            def check(state: ModelAnalysisState, display=None):
+                seen["before_test"] = dict(state.test_features)
+                seen["before_prior_test"] = dict(state.prior_test_features)
+                return state, "pass"
+
+            return check
+
+        @checker(when="after")
+        def record_after():
+            def check(state: ModelAnalysisState, display=None):
+                seen["after_test"] = dict(state.test_features)
+                seen["after_prior_test"] = dict(state.prior_test_features)
+                return state, "pass"
+
+            return check
+
+        def dummy_model(features):
+            pass
+
+        display = MagicMock(spec=Display)
+        display.is_live = False
+        display.logger = MagicMock()
+        display.capture_logs.return_value = MagicMock(
+            __enter__=MagicMock(), __exit__=MagicMock(return_value=False)
+        )
+        display.get_all_logs.return_value = []
+        display.get_stats_for_persistence.return_value = {}
+
+        state = AnalysisState(
+            data=sample_data,
+            features={"obs": jnp.array([1, 0])},
+            test_features={"obs": jnp.array([0, 1]), "n_total": jnp.array([1, 1])},
+        )
+        models_config = ModelsToRunConfig(enabled_models=[(dummy_model, ModelConfig())])
+        checker_config = CheckerConfig(enabled_checks=[record_before(), record_after()])
+
+        def fake_fit(model_analysis_state: ModelAnalysisState, display=None):
+            model_analysis_state.is_fitted = True
+
+        monkeypatch.setattr("hibayes.analysis.fit", fake_fit)
+
+        model(
+            analysis_state=state,
+            models_to_run_config=models_config,
+            checker_config=checker_config,
+            platform_config=platform_config,
+            display=display,
+        )
+
+        for prefix in ("before", "after"):
+            assert "obs" in seen[f"{prefix}_test"]
+            assert seen[f"{prefix}_prior_test"]["obs"] is None
+            assert "n_total" in seen[f"{prefix}_prior_test"]
+
 
 class TestCommunicateFunction:
     """Tests for the communicate() function in analysis.py."""

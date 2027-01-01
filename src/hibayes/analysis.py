@@ -427,6 +427,7 @@ def model(
                 model_config=model_config,
                 platform_config=platform_config,
                 features=analysis_state.features,
+                test_features=analysis_state.test_features,
                 coords=coords,
                 dims=dims,
             )
