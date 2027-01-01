@@ -15,7 +15,7 @@ Communicators help you _communicate_ your findings. They cover both tables and p
 | `pair_plot` | Pairwise KDE plots showing parameter correlations | `vars=None`, `best_model=True` |
 | `model_comparison_plot` | Compares models using information criteria (LOO/WAIC) | Requires ≥2 fitted models |
 | `summary_table` | Statistical summary table of posterior parameters | `vars=None`, `best_model=True`, `round_to=2` |
-| `binomial_estimands_table` | Explicit probability-scale summaries for the two grouped binomial models | `best_model=False`, `credible_interval=0.95` |
+| `binomial_estimands_table` | Explicit probability-scale summaries for the grouped binomial models | `best_model=False`, `credible_interval=0.95` |
 | `comparison_summary` | For `accuracy_comparison` fits: accuracies, accuracy difference with credible interval, P(compared model better) and P(practically equivalent), per fit, group and compared model | `credible_mass=0.95`, `practical_difference=0.01`, `best_model=False` |
 
 ## Styling plots
@@ -104,9 +104,9 @@ average, trial-weighted evaluated-group average, and integrated population
 average; see [their definitions and assumptions](models.qmd#choosing-a-grouped-binomial-estimand).
 All values are already probabilities. No link function is applied.
 
-It supports `simplified_group_binomial_exponential` and
-`two_level_group_binomial`, including saved fits that retain `group_index`
-and `n_total` features. Groups with no positive trial counts are excluded
+It supports `simplified_group_binomial_exponential`,
+`two_level_group_binomial` and `group_beta_binomial`, including saved fits
+that retain `group_index` and `n_total` features. Groups with no positive trial counts are excluded
 from evaluated averages; repeated rows contribute their combined trial counts.
 The communicator includes all fitted supported models by default so differences
 between pooling assumptions remain visible. Other models in a mixed config

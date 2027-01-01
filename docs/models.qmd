@@ -127,7 +127,7 @@ These models are designed for aggregated binomial data (success counts out of to
 
 ### Choosing a grouped binomial estimand
 
-In the two grouped binomial models, a group's success probability is
+In the two-level grouped binomial models, a group's success probability is
 `sigmoid(overall_mean + sigma_group * z_group)`. `overall_mean` is the mean
 **log-odds**, so `sigmoid(overall_mean)` is the median probability across the
 modeled population of groups, not its arithmetic mean probability.
@@ -146,6 +146,12 @@ captures uncertainty about that average, not variation in the rate of an
 individual new group or future binomial outcomes. Population group weights
 are implicit in the exchangeable-group model; this is not an item-weighted
 deployment estimate unless that assumption matches the application.
+
+`group_beta_binomial` also gives each row (task) its own rate, drawn around
+its group's rate. There, every estimand above uses the group's rate: the
+expected rate of a task from that group, not the average rate of the
+particular tasks evaluated. Its intervals therefore include the uncertainty
+from having evaluated only some of the group's possible tasks.
 
 Few observed groups weakly constrain population location and heterogeneity.
 For example, all-zero results may be explained by negative observed-group
